@@ -727,7 +727,7 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
               : 'Pas AP SVT';
             infoInformatique =
               ' <span class="entete-semaine-info">Informatique, jeudi à ' +
-              horaire + '</span>' + AP;
+              horaire + AP + '</span>' ;
           }
         }
 
