@@ -722,9 +722,12 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
             const horaire = grDeLaSemaine === options.sousGroupeInformatique
               ? '15h30'
               : '16h30';
+			const AP = grDeLaSemaine === options.sousGroupeInformatique
+              ? 'AP SVT mercredi'
+              : 'Pas AP SVT';
             infoInformatique =
               ' <span class="entete-semaine-info">Informatique, jeudi à ' +
-              horaire + '</span>';
+              horaire + '</span>' + AP;
           }
         }
 
