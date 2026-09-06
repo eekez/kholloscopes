@@ -723,10 +723,10 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
               ? '15h30'
               : '16h30';
 			const AP = grDeLaSemaine === options.sousGroupeInformatique
-              ? 'AP SVT mercredi'
-              : 'Pas AP SVT';
+              ? '<span class="entete-semaine-info"> et AP SVT mercredi'
+              : '<span class="entete-semaine-info"> et pas AP SVT';
             infoInformatique =
-              ' <span class="entete-semaine-info">Informatique, jeudi à ' +
+              ' <span class="entete-semaine-info"> Informatique, jeudi à ' +
               horaire + AP + '</span>' ;
           }
         }
