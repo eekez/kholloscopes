@@ -64,8 +64,22 @@
 
   const CLE_STOCKAGE_GROUPE = 'khollescope_groupe_' + CLASSE_FIXE;
 
-  function peuplerGroupes() {
+  // Mise en cache de l'onglet chargé, pour éviter de le télécharger deux fois
+  // (une pour les prénoms affichés dans la liste des groupes, une pour le
+  // planning une fois le groupe choisi).
+  let rowsOngletCachees = null;
+  async function chargerOngletAvecCache() {
+    if (!rowsOngletCachees) {
+      rowsOngletCachees = await chargerOnglet(ONGLETS[CLASSE_FIXE]);
+    }
+    return rowsOngletCachees;
+  }
+
+  async function peuplerGroupes() {
     const n = N_GROUPES[CLASSE_FIXE] || 8;
+
+    // Options par défaut (numéro seul), affichées immédiatement le temps que
+    // le tableur réponde.
     selectGroupeEleve.innerHTML = '';
     for (let i = 1; i <= n; i++) {
       const opt = document.createElement('option');
@@ -77,6 +91,24 @@
     if (groupeMemorise && parseInt(groupeMemorise, 10) <= n) {
       selectGroupeEleve.value = groupeMemorise;
     }
+
+    // Complète ensuite chaque option avec les prénoms des élèves du groupe
+    // (échec silencieux : les numéros seuls restent utilisables si la
+    // requête échoue).
+    try {
+      const rows = await chargerOngletAvecCache();
+      const prenomsParGroupe = extrairePrenomsGroupes(rows);
+      const valeurAvantMaj = selectGroupeEleve.value;
+      for (let i = 1; i <= n; i++) {
+        const noms = prenomsParGroupe[i];
+        if (!noms) continue;
+        const opt = selectGroupeEleve.querySelector('option[value="' + i + '"]');
+        if (opt) opt.textContent = 'Groupe ' + i + ' (' + noms + ')';
+      }
+      selectGroupeEleve.value = valeurAvantMaj;
+    } catch (e) {
+      console.error(e);
+    }
   }
   peuplerGroupes();
 
@@ -85,7 +117,7 @@
     localStorage.setItem(CLE_STOCKAGE_GROUPE, String(groupe));
     afficherChargement(zoneResultats);
     try {
-      const rows = await chargerOnglet(ONGLETS[CLASSE_FIXE]);
+      const rows = await chargerOngletAvecCache();
       const items = extraireCreneaux(rows, CLASSE_FIXE, { colonneIndex: 4 + groupe - 1 });
 
       // Colonne Q (index 16) : sous-groupe (Gr1/Gr2) ayant informatique à 15h30

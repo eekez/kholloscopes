@@ -117,6 +117,42 @@ function extraireNomsGroupes(rows) {
 }
 
 /**
+ * Extrait un prénom seul à partir d'un nom complet du type "Prénom NOM"
+ * (ou "Prénom Second-Prénom NOM"), le nom de famille étant conventionnellement
+ * saisi tout en majuscules dans le tableur. On conserve tous les mots qui ne
+ * sont pas entièrement en majuscules (ce qui gère aussi les prénoms
+ * composés), et on s'arrête au premier mot repéré comme nom de famille.
+ */
+function extrairePrenom(nomComplet) {
+  const mots = nomComplet.trim().split(/\s+/).filter(Boolean);
+  const prenomMots = [];
+  for (const mot of mots) {
+    const estMajuscule = mot === mot.toUpperCase() && mot !== mot.toLowerCase();
+    if (estMajuscule) break;
+    prenomMots.push(mot);
+  }
+  return (prenomMots.length ? prenomMots.join(' ') : mots[0]) || nomComplet.trim();
+}
+
+/**
+ * Comme extraireNomsGroupes ci-dessus, mais ne renvoie que les prénoms des
+ * élèves de chaque groupe, sans le nom de famille (conventionnellement saisi
+ * en majuscules dans le tableur). Renvoie un objet
+ * { groupeIndex: "Emilie, Charlotte, Paul", ... }.
+ */
+function extrairePrenomsGroupes(rows) {
+  const noms = extraireNomsGroupes(rows);
+  const prenoms = {};
+  for (const groupeIndex in noms) {
+    prenoms[groupeIndex] = noms[groupeIndex]
+      .split(', ')
+      .map(extrairePrenom)
+      .join(', ');
+  }
+  return prenoms;
+}
+
+/**
  * Extrait, à partir de la ligne d'en-tête (ligne 1, index 0) d'un onglet élève,
  * le "sous-groupe informatique" (Gr1 ou Gr2) de chaque groupe de khôlles, quand
  * il est indiqué entre parenthèses dans l'intitulé de la colonne (ex : "Groupe 1
