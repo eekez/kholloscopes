@@ -117,21 +117,23 @@ function extraireNomsGroupes(rows) {
 }
 
 /**
- * Extrait un prénom seul à partir d'un nom complet du type "Prénom NOM"
- * (ou "Prénom Second-Prénom NOM"), le nom de famille étant conventionnellement
- * saisi tout en majuscules dans le tableur. On conserve tous les mots qui ne
- * sont pas entièrement en majuscules (ce qui gère aussi les prénoms
- * composés), et on s'arrête au premier mot repéré comme nom de famille.
+ * Extrait un prénom seul à partir d'un nom complet du type "Prénom NOM" ou
+ * "NOM Prénom" (l'ordre varie selon les onglets), le nom de famille étant
+ * conventionnellement saisi tout en majuscules dans le tableur. On écarte
+ * tous les mots entièrement en majuscules, quelle que soit leur position, ce
+ * qui gère à la fois les deux ordres et les prénoms composés
+ * ("Jean-Baptiste"). Si aucun mot ne permet cette distinction (nom entier en
+ * majuscules, ou au contraire tout en minuscules), on renvoie le texte tel
+ * quel plutôt que de risquer de garder le nom de famille par erreur.
  */
 function extrairePrenom(nomComplet) {
-  const mots = nomComplet.trim().split(/\s+/).filter(Boolean);
-  const prenomMots = [];
-  for (const mot of mots) {
+  const texte = nomComplet.trim();
+  const mots = texte.split(/\s+/).filter(Boolean);
+  const motsPrenom = mots.filter(mot => {
     const estMajuscule = mot === mot.toUpperCase() && mot !== mot.toLowerCase();
-    if (estMajuscule) break;
-    prenomMots.push(mot);
-  }
-  return (prenomMots.length ? prenomMots.join(' ') : mots[0]) || nomComplet.trim();
+    return !estMajuscule;
+  });
+  return motsPrenom.length ? motsPrenom.join(' ') : texte;
 }
 
 /**
