@@ -219,7 +219,7 @@ function formatHeuresParLot(heures) {
   return heures.map((h, i) => 'Lot ' + (i + 1) + ' : ' + formatDuree(h)).join(' · ');
 }
 
-const N_GROUPES = { TB1: 8, TB2: 7, BCPST1: 10, BCPST2: 8 };
+const N_GROUPES = { TB1: 8, TB2: 7, BCPST1: 12, BCPST2: 10 };
 
 let _compteurCallback = 0;
 
@@ -457,6 +457,22 @@ function formaterLibelleSemaine(dateLundi) {
 }
 
 /**
+ * Extrait l'heure de début d'un créneau (en minutes depuis minuit) à partir du
+ * texte "horaireLigne" (ex : "jeudi 14h" -> 840, "14h30-15h30" -> 870). Utilisée
+ * pour trier les khôlles d'une même journée par ordre chronologique. Renvoie
+ * null si aucun horaire n'a pu être repéré (le tri les place alors en dernier
+ * plutôt que de risquer un ordre arbitraire).
+ */
+function extraireMinutesDebut(horaireLigne) {
+  if (!horaireLigne) return null;
+  const m = horaireLigne.match(/(\d{1,2})h(\d{2})?/);
+  if (!m) return null;
+  const heures = parseInt(m[1], 10);
+  const minutes = m[2] ? parseInt(m[2], 10) : 0;
+  return heures * 60 + minutes;
+}
+
+/**
  * Construit la liste des créneaux à partir des lignes CSV d'un onglet élève,
  * pour UN groupe (options.colonneIndex) ou en cherchant un NOM dans toutes les
  * colonnes (options.nomRecherche). options.pivotMathsTB1 (numéro de semaine,
@@ -565,6 +581,7 @@ function extraireCreneaux(rows, classeNom, options) {
         classe: classeNom,
       };
       item.duree = calculerDuree(item, options.pivotMathsTB1);
+      item.minutesDebut = extraireMinutesDebut(creneau.horaireLigne);
       resultats.push(item);
     }
   }
@@ -682,7 +699,16 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
     return;
   }
 
-  items.sort((a, b) => a.date - b.date);
+  // Tri principal par date, puis par heure de début pour les khôlles du même
+  // jour (les horaires non reconnus, cas rarissime, sont relégués en fin de
+  // journée plutôt que de garder un ordre arbitraire).
+  items.sort((a, b) => {
+    const diffDate = a.date - b.date;
+    if (diffDate !== 0) return diffDate;
+    const ma = a.minutesDebut === null || a.minutesDebut === undefined ? Infinity : a.minutesDebut;
+    const mb = b.minutesDebut === null || b.minutesDebut === undefined ? Infinity : b.minutesDebut;
+    return ma - mb;
+  });
 
   const aujourdHui = new Date();
   aujourdHui.setHours(0, 0, 0, 0);
