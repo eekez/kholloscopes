@@ -705,6 +705,7 @@ async function chargerRattrapages(options) {
     ? new RegExp('(?:^|\\b)' + options.nomRecherche.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\b|$)', 'i')
     : null;
   const resultats = [];
+  const dejaVus = new Set(); // une ligne saisie deux fois dans le tableur n'apparaît qu'une fois
 
   for (const row of rows) {
     if (!row) continue;
@@ -724,6 +725,11 @@ async function chargerRattrapages(options) {
     if (options.groupe && groupe !== options.groupe) continue;
     if (motif && !motif.test(kholleur)) continue;
     if (options.eleve !== undefined && !prenomCorrespond(eleve, options.eleve)) continue;
+
+    const cleDoublon = [classe, groupe, normaliserTexte(eleve), formaterCleDate(date),
+      normaliserTexte(horaire), normaliserTexte(kholleur)].join('|');
+    if (dejaVus.has(cleDoublon)) continue;
+    dejaVus.add(cleDoublon);
 
     let nom = kholleur, civilite = '';
     const mc = nom.match(/^(M\.|Mme|Mr|Mlle)\s*/i);
@@ -983,10 +989,7 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
           ? (item.rattrapage
               ? item.classe + ' – Rattrapage (' + item.eleve + ', groupe ' + item.groupeIndex + ')'
               : item.classe + ' – Groupe ' + item.groupeIndex +
-                (nomsGroupe ? ' (' + nomsGroupe + ')' : '') +
-                (item.rattrapagesFusionnes
-                  ? ' + ' + item.rattrapagesFusionnes.map(x => x.eleve).join(', ') + ' (rattrapage)'
-                  : ''))
+                (nomsGroupe ? ' (' + nomsGroupe + ')' : ''))
           : (donneesAffichees.matiere ||
              (reporte ? '' : 'Khôlle'));
 

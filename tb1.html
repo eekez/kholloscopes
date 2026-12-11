@@ -57,7 +57,7 @@
   Les données proviennent du colloscope tenu par l'établissement — en cas de doute sur un créneau, vérifier auprès du secrétariat ou du professeur concerné.
 </footer>
 
-<script src="khollescope-commun.js?v=5"></script>
+<script src="khollescope-commun.js?v=6"></script>
 <script>
 (function () {
   "use strict";
@@ -90,6 +90,15 @@
       peuplerSelectEleve(selectEleve, rows, parseInt(selectGroupeEleve.value, 10), CLE_STOCKAGE_ELEVE);
     } catch (e) {
       console.error(e);
+      // Échec visible (et non silencieux) : le plus souvent, un fichier
+      // khollescope-commun.js ancien encore en cache.
+      if (selectEleve.options.length <= 1) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.disabled = true;
+        opt.textContent = 'Liste indisponible — rechargez la page';
+        selectEleve.appendChild(opt);
+      }
     }
   }
   async function assurerSelectEleve() {
