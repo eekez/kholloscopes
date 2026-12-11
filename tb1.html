@@ -53,7 +53,7 @@
   Les données proviennent du colloscope tenu par l'établissement — en cas de doute sur un créneau, vérifier auprès du secrétariat ou du professeur concerné.
 </footer>
 
-<script src="khollescope-commun.js?v=1"></script>
+<script src="khollescope-commun.js?v=5"></script>
 <script>
 (function () {
   "use strict";
@@ -119,11 +119,13 @@
     localStorage.setItem(CLE_STOCKAGE_GROUPE, String(groupe));
     afficherChargement(zoneResultats);
     try {
-      const [rows, exportWeb] = await Promise.all([
+      const [rows, exportWeb, rattrapages] = await Promise.all([
         chargerOngletAvecCache(),
         chargerExportWeb(),
+        chargerRattrapages({ classe: CLASSE_FIXE, groupe: groupe }),
       ]);
-      const items = extraireCreneaux(rows, CLASSE_FIXE, { colonneIndex: 4 + groupe - 1, pivotMathsTB1: exportWeb.pivot });
+      const items = extraireCreneaux(rows, CLASSE_FIXE, { colonneIndex: 4 + groupe - 1, pivotMathsTB1: exportWeb.pivot })
+        .concat(rattrapages);
       afficherResultats(zoneResultats, items, CLASSE_FIXE + ' — Groupe ' + groupe,
         { afficherClasseGroupe: false, afficherNomProf: true });
       verifierModificationsRecentes(zoneResultats, items, 'khollescope_vu_' + CLASSE_FIXE + '_' + groupe);

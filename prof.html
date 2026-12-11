@@ -52,7 +52,7 @@
   Les données proviennent du colloscope tenu par l'établissement — en cas d'écart constaté, merci de le signaler pour correction.
 </footer>
 
-<script src="khollescope-commun.js?v=4"></script>
+<script src="khollescope-commun.js?v=5"></script>
 <script>
 (function () {
   "use strict";
@@ -90,6 +90,7 @@
         });
         toutes.push(...items);
       }
+      toutes.push(...await chargerRattrapages({ nomRecherche: nom }));
 	 const toutesFiltrees = toutes.filter(item => {
 		  const d = new Date(item.date.getTime());
 		  d.setHours(0, 0, 0, 0);

@@ -19,6 +19,7 @@ const ONGLETS = {
 };
 
 const ONGLET_EXPORT_WEB = "Export Web";
+const ONGLET_RATTRAPAGES = "Rattrapages";
 
 // Emplacements des 3 zones dans l'onglet "Export Web" (0-indexé : ligne 1 = index 0).
 const ZONE_PIVOT = { ligne: 0, colonne: 0 }; // A1
@@ -219,7 +220,7 @@ function formatHeuresParLot(heures) {
   return heures.map((h, i) => 'Lot ' + (i + 1) + ' : ' + formatDuree(h)).join(' · ');
 }
 
-const N_GROUPES = { TB1: 8, TB2: 7, BCPST1: 12, BCPST2: 10 };
+const N_GROUPES = { TB1: 8, TB2: 7, BCPST1: 10, BCPST2: 8 };
 
 let _compteurCallback = 0;
 
@@ -457,22 +458,6 @@ function formaterLibelleSemaine(dateLundi) {
 }
 
 /**
- * Extrait l'heure de début d'un créneau (en minutes depuis minuit) à partir du
- * texte "horaireLigne" (ex : "jeudi 14h" -> 840, "14h30-15h30" -> 870). Utilisée
- * pour trier les khôlles d'une même journée par ordre chronologique. Renvoie
- * null si aucun horaire n'a pu être repéré (le tri les place alors en dernier
- * plutôt que de risquer un ordre arbitraire).
- */
-function extraireMinutesDebut(horaireLigne) {
-  if (!horaireLigne) return null;
-  const m = horaireLigne.match(/(\d{1,2})h(\d{2})?/);
-  if (!m) return null;
-  const heures = parseInt(m[1], 10);
-  const minutes = m[2] ? parseInt(m[2], 10) : 0;
-  return heures * 60 + minutes;
-}
-
-/**
  * Construit la liste des créneaux à partir des lignes CSV d'un onglet élève,
  * pour UN groupe (options.colonneIndex) ou en cherchant un NOM dans toutes les
  * colonnes (options.nomRecherche). options.pivotMathsTB1 (numéro de semaine,
@@ -581,9 +566,85 @@ function extraireCreneaux(rows, classeNom, options) {
         classe: classeNom,
       };
       item.duree = calculerDuree(item, options.pivotMathsTB1);
-      item.minutesDebut = extraireMinutesDebut(creneau.horaireLigne);
       resultats.push(item);
     }
+  }
+  return resultats;
+}
+
+/**
+ * Charge l'onglet "Rattrapages" : khôlles rattrapées à titre individuel (élève
+ * absent, déplacé, etc.) qui ne figurent PAS dans les colonnes de groupe du
+ * colloscope. Colonnes attendues (toutes en "Texte brut", ligne 1 = en-têtes) :
+ *   A Classe | B Groupe | C Élève (prénom) | D Date (jj/mm/aaaa) |
+ *   E Matière | F Horaire (ex : 15h30-17h) | G Salle | H Khôlleur
+ * Filtres facultatifs : options.classe, options.groupe (vue élève) ou
+ * options.nomRecherche (vue professeur : recherche dans la colonne Khôlleur).
+ * L'onglet est facultatif : en cas d'erreur on renvoie [] pour ne jamais
+ * empêcher l'affichage du planning normal. Les lignes d'en-tête ou incomplètes
+ * sont ignorées d'elles-mêmes (la date n'y est pas lisible).
+ */
+async function chargerRattrapages(options) {
+  options = options || {};
+  let rows;
+  try {
+    rows = await chargerOnglet(ONGLET_RATTRAPAGES);
+  } catch (e) {
+    console.error(e);
+    return [];
+  }
+
+  const motif = options.nomRecherche
+    ? new RegExp('(?:^|\\b)' + options.nomRecherche.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\b|$)', 'i')
+    : null;
+  const resultats = [];
+
+  for (const row of rows) {
+    if (!row) continue;
+    const cell = (i) => (row[i] === undefined || row[i] === null ? '' : String(row[i]).trim());
+
+    const classe = cell(0).toUpperCase();
+    const groupe = parseInt(cell(1), 10);
+    const eleve = cell(2);
+    const date = parserDateFr(cell(3));
+    const matiere = cell(4);
+    const horaire = cell(5);
+    const salle = cell(6);
+    const kholleur = cell(7);
+
+    if (!date || isNaN(groupe) || !CLASSES_CONNUES.includes(classe)) continue;
+    if (options.classe && classe !== options.classe) continue;
+    if (options.groupe && groupe !== options.groupe) continue;
+    if (motif && !motif.test(kholleur)) continue;
+
+    let nom = kholleur, civilite = '';
+    const mc = nom.match(/^(M\.|Mme|Mr|Mlle)\s*/i);
+    if (mc) {
+      const c = mc[1].toLowerCase().replace('.', '');
+      civilite = c === 'mme' ? 'Mme' : c === 'mlle' ? 'Mlle' : 'M.';
+      nom = nom.slice(mc[0].length).trim();
+    }
+
+    const lundi = new Date(date.getTime());
+    lundi.setDate(lundi.getDate() - ((lundi.getDay() + 6) % 7));
+
+    resultats.push({
+      matiere: matiere,
+      horaireLigne: horaire,
+      salle: salle,
+      nom: nom,
+      civilite: civilite,
+      brut: [matiere, horaire, salle + ' - ' + kholleur].join('\n'),
+      date: date,
+      dateSemaine: lundi,
+      numeroSemaine: null,
+      libelleSemaine: formaterLibelleSemaine(lundi),
+      groupeIndex: groupe,
+      classe: classe,
+      duree: 0,
+      rattrapage: true,
+      eleve: eleve,
+    });
   }
   return resultats;
 }
@@ -699,16 +760,7 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
     return;
   }
 
-  // Tri principal par date, puis par heure de début pour les khôlles du même
-  // jour (les horaires non reconnus, cas rarissime, sont relégués en fin de
-  // journée plutôt que de garder un ordre arbitraire).
-  items.sort((a, b) => {
-    const diffDate = a.date - b.date;
-    if (diffDate !== 0) return diffDate;
-    const ma = a.minutesDebut === null || a.minutesDebut === undefined ? Infinity : a.minutesDebut;
-    const mb = b.minutesDebut === null || b.minutesDebut === undefined ? Infinity : b.minutesDebut;
-    return ma - mb;
-  });
+  items.sort((a, b) => a.date - b.date);
 
   const aujourdHui = new Date();
   aujourdHui.setHours(0, 0, 0, 0);
@@ -820,8 +872,10 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
 
       const titrePrincipal =
         afficherClasseGroupe && item.classe
-          ? item.classe + ' – Groupe ' + item.groupeIndex +
-            (nomsGroupe ? ' (' + nomsGroupe + ')' : '')
+          ? (item.rattrapage
+              ? item.classe + ' – Rattrapage (' + item.eleve + ', groupe ' + item.groupeIndex + ')'
+              : item.classe + ' – Groupe ' + item.groupeIndex +
+                (nomsGroupe ? ' (' + nomsGroupe + ')' : ''))
           : (donneesAffichees.matiere ||
              (reporte ? '' : 'Khôlle'));
 
@@ -851,6 +905,12 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
           : '') +
 
         '<div class="billet-details">' +
+
+        (item.rattrapage
+          ? '<span>🔁 Rattrapage' +
+            (!afficherClasseGroupe && item.eleve ? ' – ' + escapeHtml(item.eleve) : '') +
+            '</span>'
+          : '') +
 
         (donneesAffichees.horaireLigne
           ? '<span>🕐 ' +
@@ -897,6 +957,7 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
         '</div>' +
 
         (!reporte &&
+         !item.rattrapage &&
          isMathsTB1 &&
          !item.duree
           ? '<span class="badge-maths">Durée variable selon la semaine</span>'
