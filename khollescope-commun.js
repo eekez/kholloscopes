@@ -573,12 +573,119 @@ function extraireCreneaux(rows, classeNom, options) {
 }
 
 /**
+ * Minuscules, sans accents ni espaces superflus (comparaison de prénoms).
+ */
+function normaliserTexte(t) {
+  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Vrai si la cellule "Élève" de l'onglet Rattrapages désigne ce prénom
+ * (égalité, ou prénom contenu comme mot dans la cellule : "Paul" ou
+ * "DUPONT Paul"). Un prénom vide ne correspond à rien.
+ */
+function prenomCorrespond(celluleEleve, prenom) {
+  const p = normaliserTexte(prenom);
+  const c = normaliserTexte(celluleEleve);
+  if (!p || !c) return false;
+  return c === p || (' ' + c + ' ').includes(' ' + p + ' ');
+}
+
+/**
+ * (Pages élèves) Remplit le menu "Mon prénom" avec les prénoms du groupe
+ * choisi (ligne 2 de l'onglet) et restaure le choix mémorisé sur cet appareil.
+ * Ce choix ne sert qu'à afficher les éventuels rattrapages individuels.
+ */
+function peuplerSelectEleve(selectEleve, rows, groupe, prefixeCle) {
+  const noms = extraireNomsGroupes(rows)[groupe];
+  const memorise = localStorage.getItem(prefixeCle + groupe) || '';
+  selectEleve.innerHTML = '';
+  const vide = document.createElement('option');
+  vide.value = '';
+  vide.textContent = 'Non précisé';
+  selectEleve.appendChild(vide);
+  if (noms) {
+    noms.split(', ').forEach(nom => {
+      const prenom = extrairePrenom(nom);
+      if (!prenom) return;
+      const opt = document.createElement('option');
+      opt.value = prenom;
+      opt.textContent = prenom;
+      selectEleve.appendChild(opt);
+    });
+  }
+  if (Array.from(selectEleve.options).some(o => o.value === memorise)) {
+    selectEleve.value = memorise;
+  }
+}
+
+/**
+ * Plage horaire d'un créneau en minutes depuis minuit, d'après son libellé
+ * ("Mercredi 14h40-15h40", "13h-14h20"...). Renvoie null si aucune heure n'est
+ * lisible ; sans heure de fin, on suppose 1h.
+ */
+function plageHoraire(horaireLigne) {
+  const re = /(\d{1,2})\s*h\s*(\d{2})?/gi;
+  const t = String(horaireLigne || '');
+  const m = [];
+  let x;
+  while (m.length < 2 && (x = re.exec(t))) {
+    m.push(parseInt(x[1], 10) * 60 + (x[2] ? parseInt(x[2], 10) : 0));
+  }
+  if (!m.length) return null;
+  return { debut: m[0], fin: m.length > 1 ? m[1] : m[0] + 60 };
+}
+
+/**
+ * Tri chronologique : par jour, puis, le même jour, par heure de début
+ * (la plus tôt en haut). Les créneaux sans heure lisible passent en fin de journée.
+ */
+function comparerCreneaux(a, b) {
+  const dj = a.date - b.date;
+  if (dj !== 0) return dj;
+  const pa = plageHoraire(a.horaireLigne);
+  const pb = plageHoraire(b.horaireLigne);
+  return (pa ? pa.debut : Infinity) - (pb ? pb.debut : Infinity) || 0;
+}
+
+/**
+ * (Vue professeur) Un rattrapage qui tombe sur le même jour et à la même
+ * heure (créneaux qui se chevauchent) qu'une khôlle normale de la même classe
+ * est fusionné avec elle : il n'apparaît plus comme une khôlle en plus, mais
+ * comme une mention "Rattrapage : prénom" sur la khôlle existante.
+ * Un rattrapage sans khôlle simultanée reste une ligne à part.
+ */
+function fusionnerRattrapages(items) {
+  const normaux = items.filter(i => !i.rattrapage);
+  const restants = [];
+  for (const r of items.filter(i => i.rattrapage)) {
+    const pr = plageHoraire(r.horaireLigne);
+    const cible = pr && normaux.find(n => {
+      if (n.classe !== r.classe || estReporte(n)) return false;
+      if (formaterCleDate(n.date) !== formaterCleDate(r.date)) return false;
+      const pn = plageHoraire(n.horaireLigne);
+      return pn && pn.debut < pr.fin && pr.debut < pn.fin;
+    });
+    if (cible) {
+      (cible.rattrapagesFusionnes = cible.rattrapagesFusionnes || [])
+        .push({ eleve: r.eleve, groupeIndex: r.groupeIndex });
+    } else {
+      restants.push(r);
+    }
+  }
+  return normaux.concat(restants);
+}
+
+/**
  * Charge l'onglet "Rattrapages" : khôlles rattrapées à titre individuel (élève
  * absent, déplacé, etc.) qui ne figurent PAS dans les colonnes de groupe du
  * colloscope. Colonnes attendues (toutes en "Texte brut", ligne 1 = en-têtes) :
  *   A Classe | B Groupe | C Élève (prénom) | D Date (jj/mm/aaaa) |
  *   E Matière | F Horaire (ex : 15h30-17h) | G Salle | H Khôlleur
- * Filtres facultatifs : options.classe, options.groupe (vue élève) ou
+ * Filtres facultatifs : options.classe, options.groupe, options.eleve (vue
+ * élève : le rattrapage n'est renvoyé QUE si le prénom choisi par l'élève
+ * correspond à la colonne Élève ; prénom vide = aucun rattrapage affiché) ou
  * options.nomRecherche (vue professeur : recherche dans la colonne Khôlleur).
  * L'onglet est facultatif : en cas d'erreur on renvoie [] pour ne jamais
  * empêcher l'affichage du planning normal. Les lignes d'en-tête ou incomplètes
@@ -616,6 +723,7 @@ async function chargerRattrapages(options) {
     if (options.classe && classe !== options.classe) continue;
     if (options.groupe && groupe !== options.groupe) continue;
     if (motif && !motif.test(kholleur)) continue;
+    if (options.eleve !== undefined && !prenomCorrespond(eleve, options.eleve)) continue;
 
     let nom = kholleur, civilite = '';
     const mc = nom.match(/^(M\.|Mme|Mr|Mlle)\s*/i);
@@ -760,7 +868,7 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
     return;
   }
 
-  items.sort((a, b) => a.date - b.date);
+  items.sort(comparerCreneaux);
 
   const aujourdHui = new Date();
   aujourdHui.setHours(0, 0, 0, 0);
@@ -875,7 +983,10 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
           ? (item.rattrapage
               ? item.classe + ' – Rattrapage (' + item.eleve + ', groupe ' + item.groupeIndex + ')'
               : item.classe + ' – Groupe ' + item.groupeIndex +
-                (nomsGroupe ? ' (' + nomsGroupe + ')' : ''))
+                (nomsGroupe ? ' (' + nomsGroupe + ')' : '') +
+                (item.rattrapagesFusionnes
+                  ? ' + ' + item.rattrapagesFusionnes.map(x => x.eleve).join(', ') + ' (rattrapage)'
+                  : ''))
           : (donneesAffichees.matiere ||
              (reporte ? '' : 'Khôlle'));
 
@@ -910,6 +1021,12 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
           ? '<span>🔁 Rattrapage' +
             (!afficherClasseGroupe && item.eleve ? ' – ' + escapeHtml(item.eleve) : '') +
             '</span>'
+          : '') +
+
+        (item.rattrapagesFusionnes
+          ? item.rattrapagesFusionnes.map(x =>
+              '<span style="font-weight:600;">🔁 Rattrapage : ' + escapeHtml(x.eleve) +
+              ' (groupe ' + x.groupeIndex + ')</span>').join('')
           : '') +
 
         (donneesAffichees.horaireLigne

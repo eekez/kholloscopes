@@ -43,6 +43,10 @@
       <label for="select-groupe-eleve">Mon groupe</label>
       <select id="select-groupe-eleve"></select>
     </div>
+    <div class="champ">
+      <label for="select-eleve">Mon prénom <small>(pour afficher un éventuel rattrapage)</small></label>
+      <select id="select-eleve"><option value="">Non précisé</option></select>
+    </div>
     <button type="button" class="btn-rechercher" id="btn-rechercher">Afficher mon planning</button>
   </section>
 
@@ -53,7 +57,7 @@
   Les données proviennent du colloscope tenu par l'établissement — en cas de doute sur un créneau, vérifier auprès du secrétariat ou du professeur concerné.
 </footer>
 
-<script src="khollescope-commun.js?v=1"></script>
+<script src="khollescope-commun.js?v=5"></script>
 <script>
 (function () {
   "use strict";
@@ -61,6 +65,7 @@
   const selectGroupeEleve = document.getElementById('select-groupe-eleve');
   const btnRechercher = document.getElementById('btn-rechercher');
   const zoneResultats = document.getElementById('zone-resultats');
+  const selectEleve = document.getElementById('select-eleve');
 
   const CLE_STOCKAGE_GROUPE = 'khollescope_groupe_' + CLASSE_FIXE;
 
@@ -74,6 +79,26 @@
     }
     return rowsOngletCachees;
   }
+
+  const CLE_STOCKAGE_ELEVE = 'khollescope_eleve_' + CLASSE_FIXE + '_';
+
+  // Menu "Mon prénom" : sert uniquement à n'afficher un éventuel rattrapage
+  // individuel qu'à l'élève concerné (aucun rattrapage tant qu'il est "Non précisé").
+  async function majSelectEleve() {
+    try {
+      const rows = await chargerOngletAvecCache();
+      peuplerSelectEleve(selectEleve, rows, parseInt(selectGroupeEleve.value, 10), CLE_STOCKAGE_ELEVE);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+  async function assurerSelectEleve() {
+    if (selectEleve.options.length <= 1) await majSelectEleve();
+  }
+  selectGroupeEleve.addEventListener('change', majSelectEleve);
+  selectEleve.addEventListener('change', () => {
+    localStorage.setItem(CLE_STOCKAGE_ELEVE + selectGroupeEleve.value, selectEleve.value);
+  });
 
   async function peuplerGroupes() {
     const n = N_GROUPES[CLASSE_FIXE] || 8;
@@ -106,6 +131,7 @@
         if (opt) opt.textContent = 'Groupe ' + i + ' (' + noms + ')';
       }
       selectGroupeEleve.value = valeurAvantMaj;
+      majSelectEleve();
     } catch (e) {
       console.error(e);
     }
@@ -117,8 +143,10 @@
     localStorage.setItem(CLE_STOCKAGE_GROUPE, String(groupe));
     afficherChargement(zoneResultats);
     try {
+      await assurerSelectEleve();
       const rows = await chargerOngletAvecCache();
-      const items = extraireCreneaux(rows, CLASSE_FIXE, { colonneIndex: 4 + groupe - 1 });
+      const rattrapages = await chargerRattrapages({ classe: CLASSE_FIXE, groupe: groupe, eleve: selectEleve.value });
+      const items = extraireCreneaux(rows, CLASSE_FIXE, { colonneIndex: 4 + groupe - 1 }).concat(rattrapages);
       afficherResultats(zoneResultats, items, CLASSE_FIXE + ' — Groupe ' + groupe,
         { afficherClasseGroupe: false, afficherNomProf: true });
       verifierModificationsRecentes(zoneResultats, items, 'khollescope_vu_' + CLASSE_FIXE + '_' + groupe);
