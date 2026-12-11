@@ -595,7 +595,7 @@ function prenomCorrespond(celluleEleve, prenom) {
 /**
  * (Pages élèves) Remplit le menu "Mon prénom" avec les prénoms du groupe
  * choisi (ligne 2 de l'onglet) et restaure le choix mémorisé sur cet appareil.
- * Ce choix ne sert qu'à afficher les éventuels rattrapages individuels.
+ * Ce choix ne sert qu'à restreindre l'affichage aux rattrapages de cet élève.
  */
 function peuplerSelectEleve(selectEleve, rows, groupe, prefixeCle) {
   const noms = extraireNomsGroupes(rows)[groupe];
@@ -684,8 +684,8 @@ function fusionnerRattrapages(items) {
  *   A Classe | B Groupe | C Élève (prénom) | D Date (jj/mm/aaaa) |
  *   E Matière | F Horaire (ex : 15h30-17h) | G Salle | H Khôlleur
  * Filtres facultatifs : options.classe, options.groupe, options.eleve (vue
- * élève : le rattrapage n'est renvoyé QUE si le prénom choisi par l'élève
- * correspond à la colonne Élève ; prénom vide = aucun rattrapage affiché) ou
+ * élève : si un prénom est choisi, seuls les rattrapages de cet élève sont
+ * renvoyés ; prénom vide ("Non précisé") = tous les rattrapages du groupe) ou
  * options.nomRecherche (vue professeur : recherche dans la colonne Khôlleur).
  * L'onglet est facultatif : en cas d'erreur on renvoie [] pour ne jamais
  * empêcher l'affichage du planning normal. Les lignes d'en-tête ou incomplètes
@@ -724,7 +724,7 @@ async function chargerRattrapages(options) {
     if (options.classe && classe !== options.classe) continue;
     if (options.groupe && groupe !== options.groupe) continue;
     if (motif && !motif.test(kholleur)) continue;
-    if (options.eleve !== undefined && !prenomCorrespond(eleve, options.eleve)) continue;
+    if (options.eleve && !prenomCorrespond(eleve, options.eleve)) continue;
 
     const cleDoublon = [classe, groupe, normaliserTexte(eleve), formaterCleDate(date),
       normaliserTexte(horaire), normaliserTexte(kholleur)].join('|');

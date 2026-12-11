@@ -44,7 +44,7 @@
       <select id="select-groupe-eleve"></select>
     </div>
     <div class="champ">
-      <label for="select-eleve">Mon prénom <small>(pour afficher un éventuel rattrapage)</small></label>
+      <label for="select-eleve">Mon prénom <small>(pour ne voir que vos rattrapages)</small></label>
       <select id="select-eleve"><option value="">Non précisé</option></select>
     </div>
     <button type="button" class="btn-rechercher" id="btn-rechercher">Afficher mon planning</button>
@@ -57,7 +57,7 @@
   Les données proviennent du colloscope tenu par l'établissement — en cas de doute sur un créneau, vérifier auprès du secrétariat ou du professeur concerné.
 </footer>
 
-<script src="khollescope-commun.js?v=6"></script>
+<script src="khollescope-commun.js?v=7"></script>
 <script>
 (function () {
   "use strict";
@@ -82,8 +82,8 @@
 
   const CLE_STOCKAGE_ELEVE = 'khollescope_eleve_' + CLASSE_FIXE + '_';
 
-  // Menu "Mon prénom" : sert uniquement à n'afficher un éventuel rattrapage
-  // individuel qu'à l'élève concerné (aucun rattrapage tant qu'il est "Non précisé").
+  // Menu "Mon prénom" : "Non précisé" affiche tous les rattrapages du groupe ;
+  // un prénom choisi ne montre que les rattrapages de cet élève.
   async function majSelectEleve() {
     try {
       const rows = await chargerOngletAvecCache();
