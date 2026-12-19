@@ -59,9 +59,19 @@ async function chargerExportWeb() {
 
   // Dates de déclaration des lots (lignes repérées par leur étiquette, pas leur position).
   const declarations = { lycee: [null, null, null, null], ext: [null, null, null, null] };
+  // Semaines (premier et dernier numéro) de chaque lot : lignes SEM_LYCEE / SEM_EXT, cellules "1-14".
+  const semaines = { lycee: [null, null, null, null], ext: [null, null, null, null] };
   for (const row of rows) {
     if (!row) continue;
     const etiquette = (row[COL_EW.DECL_LABEL] || '').toString().trim().toUpperCase();
+    if (etiquette === 'SEM_LYCEE' || etiquette === 'SEM_EXT') {
+      const cibleSem = etiquette === 'SEM_LYCEE' ? semaines.lycee : semaines.ext;
+      for (let l = 0; l < 4; l++) {
+        const m = (row[COL_EW.DECL_DEBUT + l] || '').toString().match(/(\d+)\s*-\s*(\d+)/);
+        cibleSem[l] = m ? [parseInt(m[1], 10), parseInt(m[2], 10)] : null;
+      }
+      continue;
+    }
     if (etiquette !== 'DECL_LYCEE' && etiquette !== 'DECL_EXT') continue;
     const cible = etiquette === 'DECL_LYCEE' ? declarations.lycee : declarations.ext;
     for (let l = 0; l < 4; l++) {
@@ -110,6 +120,7 @@ async function chargerExportWeb() {
     heuresParNom,
     detailParNom,
     declarations,
+    semaines,
     groupesNonVides,
   };
 }
@@ -1193,13 +1204,42 @@ function formatDateCourte(d) {
   return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
 }
 
+const MOIS_ABREGE = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const JOURS_ABREGE = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+
+function formatJourMois(d) {
+  return d.getDate() + ' ' + MOIS_ABREGE[d.getMonth()];
+}
+
 /**
- * (Onglet Bilan de prof.html) Affiche le total d'heures du khôlleur et, en dessous, un menu
- * déroulant par lot : le lot indique son total et « Lot déclaré » si sa date de
- * déclaration est renseignée dans le tableur (colonne L pour les professeurs du lycée,
- * colonne M pour les intervenants extérieurs) ; en le dépliant, on voit le détail par classe.
+ * Période d'un lot (« Du 7 sept. au 18 déc. ») à partir de ses numéros de semaines
+ * [premier, dernier] et de la table { numéroSemaine: lundi } lue dans le colloscope.
+ * La date de fin est le vendredi de la dernière semaine.
  */
-function afficherBilan(zone, nom, exportWeb) {
+function formatPeriodeLot(semaine, lundis) {
+  if (!semaine) return '';
+  const debut = lundis[semaine[0]];
+  const fin = lundis[semaine[1]];
+  if (!debut || !fin) return 'Semaines ' + semaine[0] + ' à ' + semaine[1];
+  const vendredi = new Date(fin.getTime());
+  vendredi.setDate(vendredi.getDate() + 4);
+  return 'Du ' + formatJourMois(debut) + ' au ' + formatJourMois(vendredi);
+}
+
+/**
+ * (Onglet Bilan de prof.html) Un menu déroulant par lot : heures du lot, période
+ * (du … au …), mention « Lot déclaré » si sa date de déclaration est renseignée dans le
+ * tableur (colonne L pour les professeurs du lycée, M pour les extérieurs) ou « En cours »
+ * pour le premier lot non déclaré. Chaque lot se déplie en classes (TB1, TB2, BCPST1,
+ * BCPST2) ; chaque classe se déplie à son tour en liste datée des khôlles, pour vérifier le
+ * décompte. donnees = { items: créneaux du khôlleur (extraireCreneaux),
+ * lundisParSemaine: { n° de semaine : lundi } }.
+ */
+function afficherBilan(zone, nom, exportWeb, donnees) {
+  donnees = donnees || {};
+  const items = donnees.items || [];
+  const lundis = donnees.lundisParSemaine || {};
+
   const cle = trouverCleNom(nom, exportWeb.heuresParNom);
   if (!cle) {
     zone.innerHTML = '<div class="etat">Aucun bilan trouvé pour « ' + escapeHtml(nom) +
@@ -1208,12 +1248,24 @@ function afficherBilan(zone, nom, exportWeb) {
   }
   const heures = exportWeb.heuresParNom[cle];
   const detail = exportWeb.detailParNom && exportWeb.detailParNom[cle];
-  const total = heures.reduce((a, b) => a + b, 0);
   const exterieur = detail && detail.statut === 'E';
   const datesDecl = detail ? (exterieur ? exportWeb.declarations.ext : exportWeb.declarations.lycee) : null;
+  const semaines = detail && exportWeb.semaines ? (exterieur ? exportWeb.semaines.ext : exportWeb.semaines.lycee) : null;
+  const listesDispo = !!(semaines && semaines.some(Boolean));
+  const lotCourant = datesDecl ? datesDecl.findIndex(d => !d) : -1;
 
-  let html = '<div class="resultats-entete"><h2>Bilan de ' + escapeHtml(nom) + '</h2></div>';
-  html += '<div class="bilan-total"><span>Total sur l\'année</span><strong>' + formatHeuresBilan(total) + '</strong></div>';
+  // Répartition des khôlles par lot (selon les semaines du lot) puis par classe.
+  const parLotClasse = [{}, {}, {}, {}];
+  if (listesDispo) {
+    for (const it of items) {
+      if (it.rattrapage || it.numeroSemaine === null || it.numeroSemaine === undefined) continue;
+      const l = semaines.findIndex(s => s && it.numeroSemaine >= s[0] && it.numeroSemaine <= s[1]);
+      if (l < 0) continue;
+      (parLotClasse[l][it.classe] = parLotClasse[l][it.classe] || []).push(it);
+    }
+  }
+
+  let html = '';
   if (detail) {
     html += '<p class="bilan-statut">' + (exterieur ? 'Intervenant extérieur' : 'Professeur du lycée') + '</p>';
   }
@@ -1221,43 +1273,88 @@ function afficherBilan(zone, nom, exportWeb) {
   html += '<div class="bilan-lots">';
   for (let l = 0; l < 4; l++) {
     const dateDecl = datesDecl ? datesDecl[l] : null;
-    const badge = dateDecl
-      ? '<span class="badge-declare">✔ Lot déclaré le ' + formatDateCourte(dateDecl) + '</span>'
-      : '';
-    html += '<div class="bilan-lot">';
-    if (detail) {
-      html += '<button type="button" class="bilan-lot-entete" aria-expanded="false" aria-controls="bilan-corps-' + l + '">' +
-        '<span class="lot-nom">Lot ' + (l + 1) + '</span>' + badge +
-        '<span class="lot-heures">' + formatHeuresBilan(heures[l]) + '</span>' +
-        '<span class="chevron" aria-hidden="true">›</span></button>';
-      html += '<div class="bilan-lot-corps" id="bilan-corps-' + l + '" hidden>';
-      CLASSES_CONNUES.forEach((classe, i) => {
-        const h = detail.lots[l].parClasse[i];
-        html += '<div class="bilan-classe' + (Math.abs(h) < 1 / 120 ? ' vide' : '') + '">' +
-          '<span class="pastille" style="background:' + couleurClasse(classe) + ';"></span>' +
-          '<span class="classe-nom">' + classe + '</span>' +
-          '<span class="classe-heures">' + formatHeuresBilan(h) + '</span></div>';
-      });
-      if (Math.abs(detail.lots[l].bonus) >= 1 / 120) {
-        html += '<div class="bilan-bonus">dont bonus / malus : ' + formatHeuresSignees(detail.lots[l].bonus) + '</div>';
-      }
-      html += '</div>';
-    } else {
+    const courant = l === lotCourant;
+    let badge = '';
+    if (dateDecl) badge = '<span class="badge-declare">✔ Lot déclaré le ' + formatDateCourte(dateDecl) + '</span>';
+    else if (courant) badge = '<span class="badge-courant">En cours</span>';
+    const periode = semaines ? formatPeriodeLot(semaines[l], lundis) : '';
+
+    html += '<div class="bilan-lot' + (courant ? ' courant' : '') + '">';
+    if (!detail) {
       // Repli : colonnes détaillées pas encore ajoutées dans "Export Web" → totaux seuls.
       html += '<div class="bilan-lot-entete statique"><span class="lot-nom">Lot ' + (l + 1) +
-        '</span><span class="lot-heures">' + formatHeuresBilan(heures[l]) + '</span></div>';
+        '</span><span class="lot-heures">' + formatHeuresBilan(heures[l]) + '</span></div></div>';
+      continue;
     }
-    html += '</div>';
+    html += '<button type="button" class="toggle bilan-lot-entete" aria-expanded="' + (courant ? 'true' : 'false') +
+      '" aria-controls="bilan-corps-' + l + '">' +
+      '<span class="lot-nom">Lot ' + (l + 1) + '</span>' + badge +
+      '<span class="lot-heures">' + formatHeuresBilan(heures[l]) + '</span>' +
+      '<span class="chevron" aria-hidden="true">›</span>' +
+      (periode ? '<span class="lot-periode">' + escapeHtml(periode) + '</span>' : '') +
+      '</button>';
+    html += '<div class="bilan-lot-corps" id="bilan-corps-' + l + '"' + (courant ? '' : ' hidden') + '>';
+
+    CLASSES_CONNUES.forEach((classe, i) => {
+      const h = detail.lots[l].parClasse[i];
+      const nul = Math.abs(h) < 1 / 120;
+      const liste = (parLotClasse[l][classe] || []).slice().sort(comparerCreneaux);
+      const valides = liste.filter(it => !estReporte(it));
+      const somme = valides.reduce((a, it) => a + (it.duree || 0), 0);
+      const ecart = h - somme;
+      const depliable = listesDispo && (liste.length > 0 || !nul);
+      const id = 'bilan-classe-' + l + '-' + i;
+      const nb = valides.length;
+
+      const entete =
+        '<span class="pastille" style="background:' + couleurClasse(classe) + ';"></span>' +
+        '<span class="classe-nom">' + classe + '</span>' +
+        (listesDispo && nb ? '<span class="classe-nb">' + nb + (nb > 1 ? ' khôlles' : ' khôlle') + '</span>' : '') +
+        '<span class="classe-heures">' + formatHeuresBilan(h) + '</span>';
+
+      html += '<div class="bilan-classe-bloc' + (nul && !liste.length ? ' vide' : '') + '">';
+      if (!depliable) {
+        html += '<div class="bilan-classe-entete statique">' + entete + '</div>';
+      } else {
+        html += '<button type="button" class="toggle bilan-classe-entete" aria-expanded="false" aria-controls="' + id + '">' +
+          entete + '<span class="chevron" aria-hidden="true">›</span></button>';
+        html += '<div class="bilan-classe-corps" id="' + id + '" hidden>';
+        if (liste.length) {
+          html += '<ul class="bilan-dates">';
+          for (const it of liste) {
+            const rep = estReporte(it);
+            const horaire = (it.horaireLigne || '').replace(/^(lundi|mardi|mercredi|jeudi|vendredi|samedi)\s*/i, '').trim();
+            const infos = [horaire, 'groupe ' + it.groupeIndex, it.matiere].filter(Boolean).join(' · ');
+            html += '<li class="' + (rep ? 'reportee' : '') + '">' +
+              '<span class="kd">' + JOURS_ABREGE[it.date.getDay()] + ' ' + formatJourMois(it.date) + '</span>' +
+              '<span class="kh">' + (rep ? 'Reportée' : formatHeuresBilan(it.duree || 0)) + '</span>' +
+              '<span class="kinfo">' + escapeHtml(infos) + '</span></li>';
+          }
+          html += '</ul>';
+          html += '<div class="bilan-somme"><span>Total des khôlles listées</span><strong>' + formatHeuresBilan(somme) + '</strong></div>';
+        }
+        if (Math.abs(ecart) >= 1 / 120) {
+          html += '<div class="bilan-ecart">Écart avec le total du tableur : ' + formatHeuresSignees(ecart) +
+            ' (bonus, rattrapage ou autre ajustement)</div>';
+        }
+        html += '</div>';
+      }
+      html += '</div>';
+    });
+
+    if (Math.abs(detail.lots[l].bonus) >= 1 / 120) {
+      html += '<div class="bilan-bonus">dont bonus / malus : ' + formatHeuresSignees(detail.lots[l].bonus) + '</div>';
+    }
+    html += '</div></div>';
   }
   html += '</div>';
   zone.innerHTML = html;
 
-  zone.querySelectorAll('button.bilan-lot-entete').forEach(btn => {
+  zone.querySelectorAll('button.toggle').forEach(btn => {
     btn.addEventListener('click', () => {
       const ouvert = btn.getAttribute('aria-expanded') === 'true';
       btn.setAttribute('aria-expanded', ouvert ? 'false' : 'true');
       document.getElementById(btn.getAttribute('aria-controls')).hidden = ouvert;
-      btn.parentElement.classList.toggle('ouvert', !ouvert);
     });
   });
 }

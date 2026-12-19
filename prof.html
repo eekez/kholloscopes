@@ -20,44 +20,66 @@
      ============================================================================ -->
 <script>
   const SHEET_ID = "1jxBFq5x4I5X9-W7dQ_y7QSduLn1nvqz15pPeeyQqyg8";
+  // URL de l'application web Apps Script (Code.gs, « …/exec »). Vide = onglets Bonus / Remplacer /
+  // Déplacer affichent « disponible prochainement ».
+  const URL_SCRIPT = "";
 </script>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="khollescope-style.css?v=1">
+<link rel="stylesheet" href="khollescope-edition.css?v=1">
 <style>
   /* ---- Onglets (Planning / Bilan) ---- */
-  .onglets { display:flex; gap:.25rem; position:sticky; top:0; z-index:5; background:var(--fond, #F6F1E7);
-    padding:.5rem 1rem 0; border-bottom:2px solid #D9D2C3; }
-  .onglet { flex:1; appearance:none; border:0; background:transparent; font:inherit; font-weight:600;
-    padding:.75rem .5rem; color:#6B6B6B; border-bottom:3px solid transparent; margin-bottom:-2px; cursor:pointer; min-height:44px; }
+  .onglets { display:flex; gap:.1rem; position:sticky; top:0; z-index:5; background:var(--fond, #F6F1E7);
+    padding:.5rem .5rem 0; border-bottom:2px solid #D9D2C3; overflow-x:auto; scrollbar-width:none; }
+  .onglets::-webkit-scrollbar { display:none; }
+  .onglet { flex:1 0 auto; display:flex; flex-direction:column; align-items:center; gap:.1rem; appearance:none; border:0; background:transparent; font:inherit; font-size:.78rem; font-weight:600;
+    padding:.5rem .55rem; color:#6B6B6B; border-bottom:3px solid transparent; margin-bottom:-2px; cursor:pointer; min-height:48px; white-space:nowrap; }
+  .onglet .ico { font-size:1.15rem; line-height:1; }
   .onglet[aria-selected="true"] { color:#2F4F3E; border-bottom-color:#2F4F3E; }
   .onglet:focus-visible { outline:2px solid #C99A3D; outline-offset:-2px; }
   [role="tabpanel"][hidden] { display:none; }
 
   /* ---- Bilan ---- */
-  .bilan-total { display:flex; justify-content:space-between; align-items:baseline; background:#2F4F3E; color:#fff;
-    border-radius:12px; padding:1rem 1.25rem; margin:.5rem 0; }
-  .bilan-total strong { font-family:'Fraunces',serif; font-size:1.9rem; }
-  .bilan-statut { margin:.25rem 0 1rem; color:#6B6B6B; font-size:.9rem; }
+  .bilan-statut { margin:.75rem 0 .75rem; color:#6B6B6B; font-size:.9rem; }
   .bilan-lots { display:flex; flex-direction:column; gap:.6rem; }
   .bilan-lot { background:#fff; border:1px solid #E2DBCB; border-radius:12px; overflow:hidden; }
-  .bilan-lot-entete { width:100%; display:flex; align-items:center; gap:.6rem; padding:.9rem 1rem; background:transparent;
+  .bilan-lot.courant { border:2px solid #C99A3D; background:#FFFBF0; }
+  .bilan-lot-entete { width:100%; display:flex; flex-wrap:wrap; align-items:center; gap:.2rem .6rem; padding:.9rem 1rem; background:transparent;
     border:0; font:inherit; text-align:left; cursor:pointer; min-height:48px; }
   .bilan-lot-entete.statique { cursor:default; }
-  .bilan-lot-entete:focus-visible { outline:2px solid #C99A3D; outline-offset:-2px; }
+  button.toggle:focus-visible { outline:2px solid #C99A3D; outline-offset:-2px; }
   .lot-nom { font-weight:700; }
   .lot-heures { margin-left:auto; font-weight:600; font-variant-numeric:tabular-nums; }
+  .lot-periode { flex-basis:100%; font-size:.82rem; color:#6B6B6B; }
   .badge-declare { background:#E3F0E6; color:#27593A; border-radius:999px; font-size:.72rem; font-weight:600; padding:.15rem .55rem; }
+  .badge-courant { background:#C99A3D; color:#fff; border-radius:999px; font-size:.72rem; font-weight:700; padding:.15rem .55rem; }
   .chevron { transition:transform .15s; font-size:1.3rem; line-height:1; color:#6B6B6B; }
-  .bilan-lot.ouvert .chevron { transform:rotate(90deg); }
-  .bilan-lot-corps { border-top:1px solid #EEE8DA; padding:.4rem 1rem .8rem; }
-  .bilan-classe { display:flex; align-items:center; gap:.6rem; padding:.45rem 0; }
-  .bilan-classe.vide { opacity:.45; }
+  [aria-expanded="true"] > .chevron { transform:rotate(90deg); }
+  .bilan-lot-corps { border-top:1px solid #EEE8DA; padding:.25rem .5rem .6rem; }
+  .bilan-classe-bloc { border-radius:8px; }
+  .bilan-classe-bloc.vide { opacity:.45; }
+  .bilan-classe-entete { width:100%; display:flex; align-items:center; gap:.6rem; padding:.6rem .5rem; background:transparent;
+    border:0; font:inherit; text-align:left; min-height:44px; }
+  button.bilan-classe-entete { cursor:pointer; }
   .pastille { width:.8rem; height:.8rem; border-radius:50%; flex:none; }
+  .classe-nom { font-weight:600; }
+  .classe-nb { font-size:.8rem; color:#6B6B6B; }
   .classe-heures { margin-left:auto; font-variant-numeric:tabular-nums; font-weight:600; }
-  .bilan-bonus { margin-top:.4rem; font-size:.85rem; color:#6B6B6B; }
+  .bilan-classe-corps { margin:0 .5rem .5rem 1.4rem; padding:.4rem .75rem .6rem; background:#F6F1E7; border-radius:8px; }
+  .bilan-dates { list-style:none; margin:0; padding:0; }
+  .bilan-dates li { display:grid; grid-template-columns:1fr auto; gap:0 .75rem; padding:.45rem 0; border-bottom:1px solid #E6DFCF; }
+  .bilan-dates li:last-child { border-bottom:0; }
+  .bilan-dates .kd { font-weight:600; }
+  .bilan-dates .kh { font-variant-numeric:tabular-nums; font-weight:600; text-align:right; }
+  .bilan-dates .kinfo { grid-column:1 / -1; font-size:.8rem; color:#6B6B6B; }
+  .bilan-dates li.reportee .kd, .bilan-dates li.reportee .kinfo { text-decoration:line-through; opacity:.6; }
+  .bilan-dates li.reportee .kh { color:#B5483F; font-weight:600; font-size:.8rem; }
+  .bilan-somme { display:flex; justify-content:space-between; margin-top:.5rem; padding-top:.5rem; border-top:2px solid #D9D2C3; font-size:.9rem; }
+  .bilan-ecart, .bilan-bonus { margin-top:.5rem; font-size:.82rem; color:#6B6B6B; }
+  .bilan-bonus { padding:0 .5rem; }
 </style>
 </head>
 <body>
@@ -79,8 +101,11 @@
   </section>
 
   <div class="onglets" role="tablist" aria-label="Sections">
-    <button type="button" class="onglet" role="tab" id="onglet-planning" aria-controls="panneau-planning" aria-selected="true">Planning</button>
-    <button type="button" class="onglet" role="tab" id="onglet-bilan" aria-controls="panneau-bilan" aria-selected="false" tabindex="-1">Bilan</button>
+    <button type="button" class="onglet" role="tab" id="onglet-planning" aria-controls="panneau-planning" aria-selected="true"><span class="ico" aria-hidden="true">📅</span>Planning</button>
+    <button type="button" class="onglet" role="tab" id="onglet-bilan" aria-controls="panneau-bilan" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">📊</span>Bilan</button>
+    <button type="button" class="onglet" role="tab" id="onglet-bonus" aria-controls="panneau-bonus" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">➕</span>Bonus</button>
+    <button type="button" class="onglet" role="tab" id="onglet-remplacer" aria-controls="panneau-remplacer" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">🔁</span>Remplacer</button>
+    <button type="button" class="onglet" role="tab" id="onglet-deplacer" aria-controls="panneau-deplacer" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">↔️</span>Déplacer</button>
   </div>
 
   <section id="panneau-planning" role="tabpanel" aria-labelledby="onglet-planning">
@@ -90,13 +115,26 @@
   <section id="panneau-bilan" role="tabpanel" aria-labelledby="onglet-bilan" hidden>
     <div id="zone-bilan" aria-live="polite"><div class="etat">Saisissez votre nom pour voir votre bilan.</div></div>
   </section>
+
+  <section id="panneau-bonus" role="tabpanel" aria-labelledby="onglet-bonus" hidden>
+    <div id="zone-bonus"></div>
+  </section>
+
+  <section id="panneau-remplacer" role="tabpanel" aria-labelledby="onglet-remplacer" hidden>
+    <div id="zone-remplacer"></div>
+  </section>
+
+  <section id="panneau-deplacer" role="tabpanel" aria-labelledby="onglet-deplacer" hidden>
+    <div id="zone-deplacer"></div>
+  </section>
 </main>
 
 <footer>
   Les données proviennent du colloscope tenu par l'établissement — en cas d'écart constaté, merci de le signaler pour correction.
 </footer>
 
-<script src="khollescope-commun.js?v=8"></script>
+<script src="khollescope-commun.js?v=9"></script>
+<script src="khollescope-edition.js?v=1"></script>
 <script>
 (function () {
   "use strict";
@@ -106,30 +144,37 @@
   const zoneResultats = document.getElementById('zone-resultats');
   const zoneBilan = document.getElementById('zone-bilan');
 
-  // ---- Onglets Planning / Bilan ----
+  // ---- Onglets ----
   const CLE_STOCKAGE_ONGLET = 'khollescope_onglet_prof';
-  const onglets = { planning: document.getElementById('onglet-planning'), bilan: document.getElementById('onglet-bilan') };
-  const panneaux = { planning: document.getElementById('panneau-planning'), bilan: document.getElementById('panneau-bilan') };
+  const IDS_ONGLETS = ['planning', 'bilan', 'bonus', 'remplacer', 'deplacer'];
+  const onglets = {}, panneaux = {};
+  IDS_ONGLETS.forEach(k => {
+    onglets[k] = document.getElementById('onglet-' + k);
+    panneaux[k] = document.getElementById('panneau-' + k);
+  });
+  let ongletActif = 'planning';
 
   function activerOnglet(id) {
-    for (const k of Object.keys(onglets)) {
+    ongletActif = id;
+    for (const k of IDS_ONGLETS) {
       const actif = k === id;
       onglets[k].setAttribute('aria-selected', actif ? 'true' : 'false');
       onglets[k].tabIndex = actif ? 0 : -1;
       panneaux[k].hidden = !actif;
     }
+    onglets[id].scrollIntoView({ inline: 'center', block: 'nearest' });
     localStorage.setItem(CLE_STOCKAGE_ONGLET, id);
+    if (window.EDITION) EDITION.surOnglet(id);
   }
-  for (const k of Object.keys(onglets)) {
+  IDS_ONGLETS.forEach((k, i) => {
     onglets[k].addEventListener('click', () => activerOnglet(k));
     onglets[k].addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        const autre = k === 'planning' ? 'bilan' : 'planning';
-        activerOnglet(autre);
-        onglets[autre].focus();
-      }
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const n = IDS_ONGLETS[(i + (e.key === 'ArrowRight' ? 1 : IDS_ONGLETS.length - 1)) % IDS_ONGLETS.length];
+      activerOnglet(n);
+      onglets[n].focus();
     });
-  }
+  });
 
   const CLE_STOCKAGE_NOM = 'khollescope_nom_prof';
 
@@ -149,11 +194,13 @@
     afficherChargement(zoneBilan);
     try {
       const exportWeb = await chargerExportWeb();
-      afficherBilan(zoneBilan, nom, exportWeb);
       const toutes = [];
       const nomsGroupesParClasse = {};
+      const lundisParSemaine = {};
+      const rowsParClasse = {};
       for (const classe of Object.keys(ONGLETS)) {
         const rows = await chargerOnglet(ONGLETS[classe]);
+        rowsParClasse[classe] = rows;
         nomsGroupesParClasse[classe] = extraireNomsGroupes(rows);
         const items = extraireCreneaux(rows, classe, {
           nomRecherche: nom,
@@ -161,6 +208,35 @@
           exportWeb: exportWeb,
         });
         toutes.push(...items);
+        // Lundi de chaque numéro de semaine (sans filtre de nom) : sert aux dates limites des lots.
+        extraireCreneaux(rows, classe, {}).forEach(it => {
+          if (it.numeroSemaine !== null && it.numeroSemaine !== undefined && !lundisParSemaine[it.numeroSemaine]) {
+            lundisParSemaine[it.numeroSemaine] = it.dateSemaine;
+          }
+        });
+      }
+      const itemsBilan = toutes.slice();
+      afficherBilan(zoneBilan, nom, exportWeb, { items: itemsBilan, lundisParSemaine });
+
+      // État partagé avec les onglets d'édition (Bonus / Remplacer / Déplacer).
+      const etatEdition = {
+        nom: nom,
+        cle: trouverCleNom(nom, exportWeb.heuresParNom),
+        exportWeb: exportWeb,
+        rowsParClasse: rowsParClasse,
+        lundisParSemaine: lundisParSemaine,
+        // Après une modification : recalcule le bilan (le tableur se recalcule tout seul).
+        surModification: async function () {
+          await new Promise(r => setTimeout(r, 2000));
+          try {
+            etatEdition.exportWeb = await chargerExportWeb();
+            afficherBilan(zoneBilan, nom, etatEdition.exportWeb, { items: itemsBilan, lundisParSemaine });
+          } catch (e) { console.error(e); }
+        },
+      };
+      if (window.EDITION) {
+        EDITION.init(etatEdition);
+        if (ongletActif === 'bonus' || ongletActif === 'remplacer' || ongletActif === 'deplacer') EDITION.surOnglet(ongletActif);
       }
       toutes.push(...await chargerRattrapages({ nomRecherche: nom }));
 	 const toutesFiltrees = toutes.filter(item => {
@@ -206,7 +282,7 @@
     rechercher();
   }
 
-  if (localStorage.getItem(CLE_STOCKAGE_ONGLET) === 'bilan') activerOnglet('bilan');
+  { const m = localStorage.getItem(CLE_STOCKAGE_ONGLET); if (m && IDS_ONGLETS.includes(m)) activerOnglet(m); }
 
   initBandeauInstallation('Khôlles Profs');
 
