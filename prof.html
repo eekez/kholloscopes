@@ -26,6 +26,39 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="khollescope-style.css?v=1">
+<style>
+  /* ---- Onglets (Planning / Bilan) ---- */
+  .onglets { display:flex; gap:.25rem; position:sticky; top:0; z-index:5; background:var(--fond, #F6F1E7);
+    padding:.5rem 1rem 0; border-bottom:2px solid #D9D2C3; }
+  .onglet { flex:1; appearance:none; border:0; background:transparent; font:inherit; font-weight:600;
+    padding:.75rem .5rem; color:#6B6B6B; border-bottom:3px solid transparent; margin-bottom:-2px; cursor:pointer; min-height:44px; }
+  .onglet[aria-selected="true"] { color:#2F4F3E; border-bottom-color:#2F4F3E; }
+  .onglet:focus-visible { outline:2px solid #C99A3D; outline-offset:-2px; }
+  [role="tabpanel"][hidden] { display:none; }
+
+  /* ---- Bilan ---- */
+  .bilan-total { display:flex; justify-content:space-between; align-items:baseline; background:#2F4F3E; color:#fff;
+    border-radius:12px; padding:1rem 1.25rem; margin:.5rem 0; }
+  .bilan-total strong { font-family:'Fraunces',serif; font-size:1.9rem; }
+  .bilan-statut { margin:.25rem 0 1rem; color:#6B6B6B; font-size:.9rem; }
+  .bilan-lots { display:flex; flex-direction:column; gap:.6rem; }
+  .bilan-lot { background:#fff; border:1px solid #E2DBCB; border-radius:12px; overflow:hidden; }
+  .bilan-lot-entete { width:100%; display:flex; align-items:center; gap:.6rem; padding:.9rem 1rem; background:transparent;
+    border:0; font:inherit; text-align:left; cursor:pointer; min-height:48px; }
+  .bilan-lot-entete.statique { cursor:default; }
+  .bilan-lot-entete:focus-visible { outline:2px solid #C99A3D; outline-offset:-2px; }
+  .lot-nom { font-weight:700; }
+  .lot-heures { margin-left:auto; font-weight:600; font-variant-numeric:tabular-nums; }
+  .badge-declare { background:#E3F0E6; color:#27593A; border-radius:999px; font-size:.72rem; font-weight:600; padding:.15rem .55rem; }
+  .chevron { transition:transform .15s; font-size:1.3rem; line-height:1; color:#6B6B6B; }
+  .bilan-lot.ouvert .chevron { transform:rotate(90deg); }
+  .bilan-lot-corps { border-top:1px solid #EEE8DA; padding:.4rem 1rem .8rem; }
+  .bilan-classe { display:flex; align-items:center; gap:.6rem; padding:.45rem 0; }
+  .bilan-classe.vide { opacity:.45; }
+  .pastille { width:.8rem; height:.8rem; border-radius:50%; flex:none; }
+  .classe-heures { margin-left:auto; font-variant-numeric:tabular-nums; font-weight:600; }
+  .bilan-bonus { margin-top:.4rem; font-size:.85rem; color:#6B6B6B; }
+</style>
 </head>
 <body>
 
@@ -45,14 +78,25 @@
     <button type="button" class="btn-rechercher" id="btn-rechercher">Afficher mon planning</button>
   </section>
 
-  <section id="zone-resultats" aria-live="polite"></section>
+  <div class="onglets" role="tablist" aria-label="Sections">
+    <button type="button" class="onglet" role="tab" id="onglet-planning" aria-controls="panneau-planning" aria-selected="true">Planning</button>
+    <button type="button" class="onglet" role="tab" id="onglet-bilan" aria-controls="panneau-bilan" aria-selected="false" tabindex="-1">Bilan</button>
+  </div>
+
+  <section id="panneau-planning" role="tabpanel" aria-labelledby="onglet-planning">
+    <div id="zone-resultats" aria-live="polite"></div>
+  </section>
+
+  <section id="panneau-bilan" role="tabpanel" aria-labelledby="onglet-bilan" hidden>
+    <div id="zone-bilan" aria-live="polite"><div class="etat">Saisissez votre nom pour voir votre bilan.</div></div>
+  </section>
 </main>
 
 <footer>
   Les données proviennent du colloscope tenu par l'établissement — en cas d'écart constaté, merci de le signaler pour correction.
 </footer>
 
-<script src="khollescope-commun.js?v=7"></script>
+<script src="khollescope-commun.js?v=8"></script>
 <script>
 (function () {
   "use strict";
@@ -60,6 +104,32 @@
   const inputNomProf = document.getElementById('input-nom-prof');
   const btnRechercher = document.getElementById('btn-rechercher');
   const zoneResultats = document.getElementById('zone-resultats');
+  const zoneBilan = document.getElementById('zone-bilan');
+
+  // ---- Onglets Planning / Bilan ----
+  const CLE_STOCKAGE_ONGLET = 'khollescope_onglet_prof';
+  const onglets = { planning: document.getElementById('onglet-planning'), bilan: document.getElementById('onglet-bilan') };
+  const panneaux = { planning: document.getElementById('panneau-planning'), bilan: document.getElementById('panneau-bilan') };
+
+  function activerOnglet(id) {
+    for (const k of Object.keys(onglets)) {
+      const actif = k === id;
+      onglets[k].setAttribute('aria-selected', actif ? 'true' : 'false');
+      onglets[k].tabIndex = actif ? 0 : -1;
+      panneaux[k].hidden = !actif;
+    }
+    localStorage.setItem(CLE_STOCKAGE_ONGLET, id);
+  }
+  for (const k of Object.keys(onglets)) {
+    onglets[k].addEventListener('click', () => activerOnglet(k));
+    onglets[k].addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        const autre = k === 'planning' ? 'bilan' : 'planning';
+        activerOnglet(autre);
+        onglets[autre].focus();
+      }
+    });
+  }
 
   const CLE_STOCKAGE_NOM = 'khollescope_nom_prof';
 
@@ -76,8 +146,10 @@
     }
     localStorage.setItem(CLE_STOCKAGE_NOM, nom);
     afficherChargement(zoneResultats);
+    afficherChargement(zoneBilan);
     try {
       const exportWeb = await chargerExportWeb();
+      afficherBilan(zoneBilan, nom, exportWeb);
       const toutes = [];
       const nomsGroupesParClasse = {};
       for (const classe of Object.keys(ONGLETS)) {
@@ -100,28 +172,12 @@
 		});
       afficherResultats(zoneResultats, fusionnerRattrapages(toutesFiltrees), 'Planning de ' + nom,
         { afficherClasseGroupe: true, afficherNomProf: false, nomsGroupesParClasse });
-      afficherHeuresParLot(nom, exportWeb);
       afficherDebugNomsSiActive(nomsGroupesParClasse);
     } catch (e) {
       afficherErreur(zoneResultats, 'Impossible de charger le planning pour le moment. Vérifiez votre connexion, ou réessayez plus tard.');
+      afficherErreur(zoneBilan, 'Impossible de charger le bilan pour le moment. Vérifiez votre connexion, ou réessayez plus tard.');
       console.error(e);
     }
-  }
-
-  function afficherHeuresParLot(nom, exportWeb) {
-    // Recherche insensible à la casse/accents approximative : on cherche une clé
-    // de heuresParNom qui correspond au nom saisi (même logique que la recherche
-    // de créneaux, en limite de mot).
-    const motif = new RegExp('(?:^|\\b)' + nom.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\b|$)', 'i');
-    const cleTrouvee = Object.keys(exportWeb.heuresParNom).find(cle => motif.test(cle));
-    if (!cleTrouvee) return;
-    const heures = exportWeb.heuresParNom[cleTrouvee];
-    const bloc = document.createElement('div');
-    bloc.className = 'panel';
-    bloc.style.marginTop = '1.5rem';
-    bloc.innerHTML = '<div class="resultats-entete"><h2>Heures déclarées</h2></div>' +
-      '<p style="margin:0;color:var(--gris);">' + formatHeuresParLot(heures) + '</p>';
-    zoneResultats.appendChild(bloc);
   }
 
   // Mode debug : ajouter ?debug=1 à la fin de l'URL pour afficher, sous les
@@ -149,6 +205,8 @@
     inputNomProf.value = nomMemorise;
     rechercher();
   }
+
+  if (localStorage.getItem(CLE_STOCKAGE_ONGLET) === 'bilan') activerOnglet('bilan');
 
   initBandeauInstallation('Khôlles Profs');
 

@@ -25,6 +25,15 @@ const ONGLET_RATTRAPAGES = "Rattrapages";
 const ZONE_PIVOT = { ligne: 0, colonne: 0 }; // A1
 const CLASSES_CONNUES = ['TB1', 'TB2', 'BCPST1', 'BCPST2'];
 
+// Colonnes (0-indexées) ajoutées dans "Export Web" pour l'onglet Bilan de prof.html.
+// Chaque ligne de nom (zone "heures") porte, à droite des colonnes B:E existantes :
+//   J (9)      : statut du khôlleur, I (lycée) ou E (extérieur)
+//   K:Z (10-25): heures par lot et par classe, dans l'ordre Lot1 TB1,TB2,BCPST1,BCPST2, Lot2 ...
+//   AA:AD (26-29): dont bonus, Lot1..Lot4
+// Deux lignes repérées par leur étiquette (colonne AE, index 30) portent les dates de
+// déclaration (AF:AI, index 31-34) : DECL_LYCEE et DECL_EXT. Texte "jj/mm/aaaa" = déclaré.
+const COL_EW = { STATUT: 9, LOT_DEBUT: 10, BONUS_DEBUT: 26, DECL_LABEL: 30, DECL_DEBUT: 31 };
+
 /**
  * Charge l'intégralité de l'onglet "Export Web" et en extrait les 3 informations
  * utiles à prof.html : le pivot Maths TB1, les heures par khôlleur et par lot, et
@@ -45,7 +54,22 @@ async function chargerExportWeb() {
   const pivot = parseInt(pivotBrut, 10);
 
   const heuresParNom = {};
+  const detailParNom = {};
   const groupesNonVides = new Set();
+
+  // Dates de déclaration des lots (lignes repérées par leur étiquette, pas leur position).
+  const declarations = { lycee: [null, null, null, null], ext: [null, null, null, null] };
+  for (const row of rows) {
+    if (!row) continue;
+    const etiquette = (row[COL_EW.DECL_LABEL] || '').toString().trim().toUpperCase();
+    if (etiquette !== 'DECL_LYCEE' && etiquette !== 'DECL_EXT') continue;
+    const cible = etiquette === 'DECL_LYCEE' ? declarations.lycee : declarations.ext;
+    for (let l = 0; l < 4; l++) {
+      // Une vraie date "jj/mm/aaaa" = lot déclaré ; tout autre texte ("À remplir par…") = non déclaré.
+      const brut = (row[COL_EW.DECL_DEBUT + l] || '').toString().trim();
+      cible[l] = /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(brut) ? parserDateFr(brut) : null;
+    }
+  }
 
   for (let r = 1; r < rows.length; r++) {
     const row = rows[r];
@@ -68,14 +92,40 @@ async function chargerExportWeb() {
       // Ligne de la Zone "heures" : Nom | Lot1 | Lot2 | Lot3 | Lot4
       // (on exclut les lignes d'en-tête "Nom"/"Classe" tapées manuellement)
       heuresParNom[col0] = [1, 2, 3, 4].map(c => parseNombreFr(row[c]));
+      const statut = (row[COL_EW.STATUT] || '').toString().trim().toUpperCase();
+      if (statut === 'I' || statut === 'E') {
+        detailParNom[col0] = {
+          statut: statut,
+          lots: [0, 1, 2, 3].map(l => ({
+            parClasse: CLASSES_CONNUES.map((_, i) => parseNombreFr(row[COL_EW.LOT_DEBUT + l * 4 + i])),
+            bonus: parseNombreFr(row[COL_EW.BONUS_DEBUT + l]),
+          })),
+        };
+      }
     }
   }
 
   return {
     pivot: isNaN(pivot) ? null : pivot,
     heuresParNom,
+    detailParNom,
+    declarations,
     groupesNonVides,
   };
+}
+
+/**
+ * Retrouve, parmi les clés d'un dictionnaire indexé par nom de khôlleur, celle qui
+ * correspond au nom saisi : égalité sans accents ni casse d'abord, puis nom contenu
+ * comme mot entier (même logique que la recherche de créneaux).
+ */
+function trouverCleNom(nom, dictionnaire) {
+  const cles = Object.keys(dictionnaire);
+  const n = normaliserTexte(nom);
+  const exacte = cles.find(c => normaliserTexte(c) === n);
+  if (exacte) return exacte;
+  const motif = new RegExp('(?:^|\\b)' + nom.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\b|$)', 'i');
+  return cles.find(c => motif.test(c)) || null;
 }
 
 function groupeEstNonVide(donneesExportWeb, classe, groupeIndex) {
@@ -1124,6 +1174,92 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
   }
 
   construireAffichage();
+}
+
+
+/**
+ * Heures au format court, 0 inclus (formatDuree renverrait "0 min").
+ */
+function formatHeuresBilan(h) {
+  if (Math.abs(h) < 1 / 120) return '0h';
+  return formatDuree(h);
+}
+
+function formatHeuresSignees(h) {
+  return (h < 0 ? '−' : '+') + formatHeuresBilan(Math.abs(h));
+}
+
+function formatDateCourte(d) {
+  return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
+}
+
+/**
+ * (Onglet Bilan de prof.html) Affiche le total d'heures du khôlleur et, en dessous, un menu
+ * déroulant par lot : le lot indique son total et « Lot déclaré » si sa date de
+ * déclaration est renseignée dans le tableur (colonne L pour les professeurs du lycée,
+ * colonne M pour les intervenants extérieurs) ; en le dépliant, on voit le détail par classe.
+ */
+function afficherBilan(zone, nom, exportWeb) {
+  const cle = trouverCleNom(nom, exportWeb.heuresParNom);
+  if (!cle) {
+    zone.innerHTML = '<div class="etat">Aucun bilan trouvé pour « ' + escapeHtml(nom) +
+      ' ». Vérifiez l\'orthographe du nom de famille.</div>';
+    return;
+  }
+  const heures = exportWeb.heuresParNom[cle];
+  const detail = exportWeb.detailParNom && exportWeb.detailParNom[cle];
+  const total = heures.reduce((a, b) => a + b, 0);
+  const exterieur = detail && detail.statut === 'E';
+  const datesDecl = detail ? (exterieur ? exportWeb.declarations.ext : exportWeb.declarations.lycee) : null;
+
+  let html = '<div class="resultats-entete"><h2>Bilan de ' + escapeHtml(nom) + '</h2></div>';
+  html += '<div class="bilan-total"><span>Total sur l\'année</span><strong>' + formatHeuresBilan(total) + '</strong></div>';
+  if (detail) {
+    html += '<p class="bilan-statut">' + (exterieur ? 'Intervenant extérieur' : 'Professeur du lycée') + '</p>';
+  }
+
+  html += '<div class="bilan-lots">';
+  for (let l = 0; l < 4; l++) {
+    const dateDecl = datesDecl ? datesDecl[l] : null;
+    const badge = dateDecl
+      ? '<span class="badge-declare">✔ Lot déclaré le ' + formatDateCourte(dateDecl) + '</span>'
+      : '';
+    html += '<div class="bilan-lot">';
+    if (detail) {
+      html += '<button type="button" class="bilan-lot-entete" aria-expanded="false" aria-controls="bilan-corps-' + l + '">' +
+        '<span class="lot-nom">Lot ' + (l + 1) + '</span>' + badge +
+        '<span class="lot-heures">' + formatHeuresBilan(heures[l]) + '</span>' +
+        '<span class="chevron" aria-hidden="true">›</span></button>';
+      html += '<div class="bilan-lot-corps" id="bilan-corps-' + l + '" hidden>';
+      CLASSES_CONNUES.forEach((classe, i) => {
+        const h = detail.lots[l].parClasse[i];
+        html += '<div class="bilan-classe' + (Math.abs(h) < 1 / 120 ? ' vide' : '') + '">' +
+          '<span class="pastille" style="background:' + couleurClasse(classe) + ';"></span>' +
+          '<span class="classe-nom">' + classe + '</span>' +
+          '<span class="classe-heures">' + formatHeuresBilan(h) + '</span></div>';
+      });
+      if (Math.abs(detail.lots[l].bonus) >= 1 / 120) {
+        html += '<div class="bilan-bonus">dont bonus / malus : ' + formatHeuresSignees(detail.lots[l].bonus) + '</div>';
+      }
+      html += '</div>';
+    } else {
+      // Repli : colonnes détaillées pas encore ajoutées dans "Export Web" → totaux seuls.
+      html += '<div class="bilan-lot-entete statique"><span class="lot-nom">Lot ' + (l + 1) +
+        '</span><span class="lot-heures">' + formatHeuresBilan(heures[l]) + '</span></div>';
+    }
+    html += '</div>';
+  }
+  html += '</div>';
+  zone.innerHTML = html;
+
+  zone.querySelectorAll('button.bilan-lot-entete').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const ouvert = btn.getAttribute('aria-expanded') === 'true';
+      btn.setAttribute('aria-expanded', ouvert ? 'false' : 'true');
+      document.getElementById(btn.getAttribute('aria-controls')).hidden = ouvert;
+      btn.parentElement.classList.toggle('ouvert', !ouvert);
+    });
+  });
 }
 
 /**
