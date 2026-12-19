@@ -1212,14 +1212,61 @@ function formatJourMois(d) {
 }
 
 /**
+ * Table { numéro de semaine : lundi } fiable pour tout le colloscope.
+ * La date d'une khôlle est lue dans la colonne B de chaque onglet : elle peut être absente (blocs de
+ * vacances) ou périmée, ce qui donnait parfois à une semaine la date de la précédente. On fait donc voter
+ * les quatre classes (une voix par classe), on ne garde que des lundis, et on impose que les dates
+ * croissent avec le numéro de semaine : une date qui ne dépasse pas celle de la semaine précédente est écartée.
+ */
+function construireLundisParSemaine(rowsParClasse) {
+  const votes = {};
+  for (const classe of CLASSES_CONNUES) {
+    const rows = rowsParClasse[classe];
+    if (!rows) continue;
+    const vues = new Set();
+    for (const it of extraireCreneaux(rows, classe, {})) {
+      const n = it.numeroSemaine;
+      const d = it.dateSemaine;
+      if (n === null || n === undefined || !d || d.getDay() !== 1) continue;
+      const cle = n + '|' + d.getTime();
+      if (vues.has(cle)) continue;
+      vues.add(cle);
+      votes[n] = votes[n] || {};
+      votes[n][d.getTime()] = votes[n][d.getTime()] || { date: d, voix: 0 };
+      votes[n][d.getTime()].voix++;
+    }
+  }
+  const lundis = {};
+  let prec = null;
+  Object.keys(votes).map(Number).sort((a, b) => a - b).forEach((n) => {
+    const candidats = Object.values(votes[n])
+      .filter(c => !prec || (c.date.getTime() > prec.getTime() && c.date.getTime() - prec.getTime() <= 35 * 86400000))
+      .sort((a, b) => b.voix - a.voix || a.date - b.date);
+    if (candidats.length) { lundis[n] = candidats[0].date; prec = lundis[n]; }
+  });
+  return lundis;
+}
+
+/** Lundi d'une semaine ; si elle n'a aucune khôlle dans le colloscope, estimé à partir de la précédente connue. */
+function lundiDeSemaine(lundis, n) {
+  if (lundis[n]) return lundis[n];
+  let m = n - 1;
+  while (m >= 1 && !lundis[m]) m--;
+  if (m < 1) return null;
+  const d = new Date(lundis[m].getTime());
+  d.setDate(d.getDate() + 7 * (n - m));
+  return d;
+}
+
+/**
  * Période d'un lot (« Du 7 sept. au 18 déc. ») à partir de ses numéros de semaines
- * [premier, dernier] et de la table { numéroSemaine: lundi } lue dans le colloscope.
- * La date de fin est le vendredi de la dernière semaine.
+ * [premier, dernier] et de la table { numéroSemaine: lundi }. La date de fin est le vendredi
+ * de la dernière semaine.
  */
 function formatPeriodeLot(semaine, lundis) {
   if (!semaine) return '';
-  const debut = lundis[semaine[0]];
-  const fin = lundis[semaine[1]];
+  const debut = lundiDeSemaine(lundis, semaine[0]);
+  const fin = lundiDeSemaine(lundis, semaine[1]);
   if (!debut || !fin) return 'Semaines ' + semaine[0] + ' à ' + semaine[1];
   const vendredi = new Date(fin.getTime());
   vendredi.setDate(vendredi.getDate() + 4);

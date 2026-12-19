@@ -22,7 +22,7 @@
   const SHEET_ID = "1jxBFq5x4I5X9-W7dQ_y7QSduLn1nvqz15pPeeyQqyg8";
   // URL de l'application web Apps Script (Code.gs, « …/exec »). Vide = onglets Bonus / Remplacer /
   // Déplacer affichent « disponible prochainement ».
-  const URL_SCRIPT = "";
+  const URL_SCRIPT = "https://script.google.com/macros/s/AKfycby3V6yN59Ko9UQBlIPVawMiAygEnrJY1FeNW6L7phPWJo0ItL-G-dfya_bIcd8oi6JW/exec";
 </script>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -133,7 +133,7 @@
   Les données proviennent du colloscope tenu par l'établissement — en cas d'écart constaté, merci de le signaler pour correction.
 </footer>
 
-<script src="khollescope-commun.js?v=9"></script>
+<script src="khollescope-commun.js?v=10"></script>
 <script src="khollescope-edition.js?v=1"></script>
 <script>
 (function () {
@@ -196,7 +196,6 @@
       const exportWeb = await chargerExportWeb();
       const toutes = [];
       const nomsGroupesParClasse = {};
-      const lundisParSemaine = {};
       const rowsParClasse = {};
       for (const classe of Object.keys(ONGLETS)) {
         const rows = await chargerOnglet(ONGLETS[classe]);
@@ -208,13 +207,9 @@
           exportWeb: exportWeb,
         });
         toutes.push(...items);
-        // Lundi de chaque numéro de semaine (sans filtre de nom) : sert aux dates limites des lots.
-        extraireCreneaux(rows, classe, {}).forEach(it => {
-          if (it.numeroSemaine !== null && it.numeroSemaine !== undefined && !lundisParSemaine[it.numeroSemaine]) {
-            lundisParSemaine[it.numeroSemaine] = it.dateSemaine;
-          }
-        });
       }
+      // Lundi de chaque numéro de semaine (vote entre les classes) : dates limites des lots, déplacements.
+      const lundisParSemaine = construireLundisParSemaine(rowsParClasse);
       const itemsBilan = toutes.slice();
       afficherBilan(zoneBilan, nom, exportWeb, { items: itemsBilan, lundisParSemaine });
 
