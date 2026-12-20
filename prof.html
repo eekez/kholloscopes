@@ -23,13 +23,21 @@
   // URL de l'application web Apps Script (Code.gs, « …/exec »). Vide = onglets Bonus / Rattrapages /
   // Déplacer affichent « disponible prochainement ».
   const URL_SCRIPT = "https://script.google.com/macros/s/AKfycbxf-RPx-1znhcgY_y3UJwoULY_BpIm14-M1viL8OHOVxDEzn4wFzzFhj2P2YMgDqrcf/exec";
+  // Adresse du Cahier de prépa de chaque classe : le bouton « Ouvrir le Cahier de prépa » de l'onglet
+  // Programme y mène directement. Laisser "" pour une classe sans bouton.
+  const URLS_CAHIER_PREPA = {
+    TB1: "",
+    TB2: "",
+    BCPST1: "",
+    BCPST2: "https://cahier-de-prepa.fr/bcpst2-lechesnoy/",
+  };
 </script>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="khollescope-style.css?v=1">
-<link rel="stylesheet" href="khollescope-edition.css?v=3">
+<link rel="stylesheet" href="khollescope-edition.css?v=4">
 <style>
   /* ---- Onglets (Planning / Bilan) ---- */
   .onglets { display:flex; gap:.1rem; position:sticky; top:0; z-index:5; background:var(--fond, #F6F1E7);
@@ -152,7 +160,7 @@
 </footer>
 
 <script src="khollescope-commun.js?v=12"></script>
-<script src="khollescope-edition.js?v=3"></script>
+<script src="khollescope-edition.js?v=4"></script>
 <script>
 (function () {
   "use strict";
@@ -383,6 +391,16 @@
   }
 
   { const m = localStorage.getItem(CLE_STOCKAGE_ONGLET); if (m && IDS_ONGLETS.includes(m)) activerOnglet(m); }
+
+  // prof.html?diag=1 : affiche si le service d'enregistrement (Apps Script) répond.
+  if (new URLSearchParams(window.location.search).get('diag') === '1' && window.EDITION) {
+    const diag = document.createElement('div');
+    diag.className = 'msg msg-info';
+    diag.setAttribute('role', 'status');
+    diag.textContent = 'Diagnostic en cours…';
+    document.getElementById('contenu').prepend(diag);
+    EDITION.diagnostic(diag);
+  }
 
   initBandeauInstallation('Khôlles Profs');
 

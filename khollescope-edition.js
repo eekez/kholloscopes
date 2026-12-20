@@ -46,6 +46,11 @@
   function libelleKholle(it) {
     return libelleDate(it.date) + ' · ' + it.classe + ' groupe ' + it.groupeIndex;
   }
+  /** Premier lien https d'un texte (le partage d'un téléphone ajoute souvent un titre avant l'adresse). */
+  function extraireLien(texte) {
+    const m = /https:\/\/[^\s"'<>]+/i.exec(String(texte || ''));
+    return m ? m[0] : '';
+  }
   function erreurHtml(msg) { return '<div class="msg msg-erreur" role="alert">' + esc(msg) + '</div>'; }
 
   function lier(z, actions) {
@@ -64,18 +69,26 @@
   /* Appels à Apps Script (JSONP, comme pour la lecture du classeur)     */
   /* ------------------------------------------------------------------ */
 
+  const OPERATIONS_LECTURE = ['ping', 'bonus_lister', 'rattrapage_lister', 'historique'];
+  const MSG_RESEAU = 'Impossible de joindre le service d’enregistrement. Vérifiez votre connexion ; si le problème persiste, prévenez le responsable du colloscope.';
+
   function appelJsonp(op, params) {
-    return new Promise((resolve, reject) => {
+    const tentative = () => new Promise((resolve, reject) => {
       const nom = '__khedit_cb_' + (compteur++);
       const script = document.createElement('script');
       const minuteur = setTimeout(() => { nettoyer(); reject(new Error('Le serveur met trop de temps à répondre. Vérifiez votre connexion et réessayez.')); }, 40000);
       function nettoyer() { clearTimeout(minuteur); delete window[nom]; script.remove(); }
       window[nom] = (rep) => { nettoyer(); resolve(rep); };
-      script.onerror = () => { nettoyer(); reject(new Error('Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.')); };
+      script.onerror = () => { nettoyer(); const e = new Error(MSG_RESEAU); e.reseau = true; reject(e); };
       const charge = Object.assign({ op: op, code: localStorage.getItem(CLE_CODE) || '' }, params);
       script.src = URL_SCRIPT + (URL_SCRIPT.indexOf('?') >= 0 ? '&' : '?') +
         'callback=' + nom + '&p=' + encodeURIComponent(JSON.stringify(charge)) + '&_=' + Date.now();
       document.head.appendChild(script);
+    });
+    // Une seule nouvelle tentative, et seulement pour les lectures : rejouer une écriture pourrait la doubler.
+    return tentative().catch((e) => {
+      if (e && e.reseau && OPERATIONS_LECTURE.indexOf(op) >= 0) return new Promise((r) => setTimeout(r, 1200)).then(tentative);
+      throw e;
     });
   }
 
@@ -602,6 +615,12 @@
 
   const P = { etape: 'liste', horizon: 6, affiche: [], choix: null, message: null, erreur: null, suppression: false };
 
+  /** Adresse du Cahier de prépa de la classe (constante URLS_CAHIER_PREPA de prof.html), ou ''. */
+  function urlCahier(classe) {
+    const u = (typeof URLS_CAHIER_PREPA !== 'undefined' && URLS_CAHIER_PREPA && URLS_CAHIER_PREPA[classe]) || '';
+    return lienProgrammeValide(u) ? u : '';
+  }
+
   function resetP() { Object.assign(P, { etape: 'liste', horizon: 6, affiche: [], choix: null, message: null, erreur: null, suppression: false }); }
 
   /** Semaines à venir de la personne, une entrée par classe + semaine + matière. */
@@ -667,9 +686,13 @@
       z.innerHTML = '<button type="button" class="btn-retour" data-act="retour">‹ Retour</button>' +
         '<h2 class="edit-titre" tabindex="-1">Programme de la semaine</h2>' +
         '<p class="edit-aide">Semaine du ' + esc(formatJourMois(w.lundi)) + ' · ' + esc(w.classe + ' · ' + w.matiere) + '</p>' +
-        '<div class="champ-edit"><label for="p-lien">Lien du programme</label>' +
+        (urlCahier(w.classe)
+          ? '<a class="btn-sec" href="' + esc(urlCahier(w.classe)) + '" target="_blank" rel="noopener noreferrer">↗ 1. Ouvrir le Cahier de prépa (' + esc(w.classe) + ')</a>'
+          : '') +
+        '<div class="champ-edit"><label for="p-lien">' + (urlCahier(w.classe) ? '2. ' : '') + 'Lien du programme</label>' +
         '<input id="p-lien" type="url" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="https://cahier-de-prepa.fr/…" value="' + esc(pr ? pr.lien : '') + '">' +
-        '<p class="edit-note-neutre">Sur Cahier de prépa : appui long (ou clic droit) sur le document, puis « Copier l’adresse du lien ». ' +
+        '<button type="button" class="btn-sec" data-act="coller">📋 ' + (urlCahier(w.classe) ? '3. ' : '') + 'Coller le lien copié</button>' +
+        '<p class="edit-note-neutre" id="p-aide">Dans Cahier de prépa : appui long (ou clic droit) sur le document, puis « Copier l’adresse du lien » ; revenez ici et appuyez sur « Coller ». ' +
         'Les étudiants devront peut-être s’y connecter.</p></div>' +
         '<div class="champ-edit"><label for="p-texte">Précision (facultatif)</label>' +
         '<input id="p-texte" type="text" maxlength="120" placeholder="Ex : chapitres 3 et 4, exercices 1 à 12" value="' + esc(pr ? pr.texte : '') + '"></div>' +
@@ -678,7 +701,19 @@
         (pr ? (P.suppression
           ? '<div class="bonus-confirm"><span>Retirer ce programme ?</span><button type="button" class="btn-sec danger" data-act="supprimer-oui">Oui, retirer</button><button type="button" class="btn-sec" data-act="supprimer-non">Non</button></div>'
           : '<button type="button" class="btn-lien" data-act="supprimer">Retirer le programme</button>') : '');
+      // Un texte collé avec du texte autour (partage depuis un téléphone) est réduit à son lien.
+      z.querySelector('#p-lien').addEventListener('change', (e) => { const l = extraireLien(e.target.value); if (l) e.target.value = l; });
       lier(z, {
+        coller: async () => {
+          const aide = z.querySelector('#p-aide');
+          try {
+            const l = extraireLien(await navigator.clipboard.readText());
+            if (l) { z.querySelector('#p-lien').value = l; aide.textContent = '✔ Lien collé.'; }
+            else aide.textContent = 'Aucun lien trouvé dans ce que vous avez copié. Copiez d’abord l’adresse du document dans Cahier de prépa.';
+          } catch (e) {
+            aide.textContent = 'Le collage automatique n’est pas autorisé sur cet appareil : appuyez longuement dans le champ « Lien du programme », puis choisissez « Coller ».';
+          }
+        },
         retour: () => { P.etape = 'liste'; P.erreur = null; renderProgramme(true); },
         supprimer: () => { P.suppression = true; renderProgramme(false); },
         'supprimer-non': () => { P.suppression = false; renderProgramme(false); },
@@ -692,7 +727,7 @@
           renderProgramme(true);
         },
         enregistrer: async (btn) => {
-          const lien = z.querySelector('#p-lien').value.trim();
+          const lien = extraireLien(z.querySelector('#p-lien').value) || z.querySelector('#p-lien').value.trim();
           const texte = z.querySelector('#p-texte').value.trim();
           const echec = (m) => { P.erreur = m; renderProgramme(false); };
           if (!lienProgrammeValide(lien)) return echec('Collez un lien complet commençant par https://');
@@ -868,6 +903,26 @@
       etat = nouvelEtat;
       B.ecran = 'liste'; B.suppression = null; B.message = null; B.erreur = null;
       resetT(); resetD(); resetP();
+    },
+    /** Vérifie que le service Apps Script répond (prof.html?diag=1) et affiche le résultat dans `cible`. */
+    diagnostic: async function (cible) {
+      const url = typeof URL_SCRIPT === 'undefined' ? '' : URL_SCRIPT;
+      if (!url) { cible.textContent = 'Diagnostic : URL_SCRIPT est vide dans prof.html.'; return; }
+      if (/\/dev(\?|$)/.test(url)) { cible.textContent = 'Diagnostic : l’URL se termine par /dev (déploiement de test, réservé à son auteur). Utilisez l’URL du déploiement en application web, qui se termine par /exec.'; return; }
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(url)) {
+        cible.textContent = 'Diagnostic : l’URL ne ressemble pas à une adresse d’application web Apps Script (https://script.google.com/macros/s/…/exec).';
+        return;
+      }
+      const t0 = Date.now();
+      try {
+        const rep = await appelJsonp('ping', {});
+        cible.textContent = rep && rep.ok
+          ? 'Diagnostic : le service répond (' + (Date.now() - t0) + ' ms).'
+          : (rep && rep.code ? 'Diagnostic : le service répond mais demande un code d’accès.' : 'Diagnostic : réponse inattendue : ' + JSON.stringify(rep));
+      } catch (e) {
+        cible.textContent = 'Diagnostic : le service ne répond pas. Vérifiez dans Apps Script (Déployer > Gérer les déploiements) : accès « Tout le monde », exécution « en tant que moi », et une version récente. ' +
+          'Testez aussi l’URL dans un navigateur en ajoutant ?callback=t&p={"op":"ping"} : elle doit afficher t({"ok":true}).';
+      }
     },
     /** Ouvre directement le formulaire de déplacement d'une khôlle (bouton « Déplacer » du planning). */
     demarrerDeplacement: function (it) {
