@@ -1,5 +1,5 @@
 /**
- * khollescope-edition.js — onglets d'édition de prof.html : Bonus, Rattrapages, Déplacer.
+ * khollescope-edition.js — onglets d'édition de prof.html : Bonus, Rattrapages, Déplacer, Programme.
  *
  * Ces onglets écrivent dans le classeur via l'application web Apps Script (Code.gs, URL dans la
  * constante URL_SCRIPT de prof.html). Dépend de khollescope-commun.js (extraireCreneaux, etc.).
@@ -597,6 +597,119 @@
   }
 
   /* ================================================================== */
+  /* ONGLET PROGRAMME                                                    */
+  /* ================================================================== */
+
+  const P = { etape: 'liste', horizon: 6, affiche: [], choix: null, message: null, erreur: null, suppression: false };
+
+  function resetP() { Object.assign(P, { etape: 'liste', horizon: 6, affiche: [], choix: null, message: null, erreur: null, suppression: false }); }
+
+  /** Semaines à venir de la personne, une entrée par classe + semaine + matière. */
+  function semainesProf() {
+    const debut = aujourdhui();
+    debut.setDate(debut.getDate() - ((debut.getDay() + 6) % 7));
+    const vues = new Map();
+    kholles(etat.cle, 7).forEach((it) => {
+      const lundi = it.dateSemaine || it.date;
+      if (lundi < debut || !it.matiere) return;
+      const k = cleProgramme(it.classe, it.numeroSemaine, it.matiere);
+      if (!vues.has(k)) vues.set(k, { classe: it.classe, semaine: it.numeroSemaine, matiere: it.matiere, lundi: lundi });
+    });
+    return Array.from(vues.values()).sort((a, b) => a.lundi - b.lundi || a.classe.localeCompare(b.classe));
+  }
+
+  async function ouvrirProgramme() {
+    const z = zone('programme');
+    if (!verifierPret(z)) return;
+    if (P.etape !== 'liste') { renderProgramme(false); return; }
+    z.innerHTML = chargement('Chargement…');
+    await chargerProgrammes();
+    renderProgramme(false);
+  }
+
+  function renderProgramme(focus) {
+    const z = zone('programme');
+    if (!verifierPret(z)) return;
+
+    if (P.etape === 'liste') {
+      const fin = aujourdhui();
+      fin.setDate(fin.getDate() + P.horizon * 7);
+      const toutes = semainesProf();
+      const liste = toutes.filter((w) => w.lundi <= fin);
+      P.affiche = liste;
+      let html = '<h2 class="edit-titre" tabindex="-1">Programme de khôlle</h2>' +
+        '<p class="edit-aide">Collez le lien de votre programme de khôlle (par exemple le PDF déposé sur Cahier de prépa) : ' +
+        'il s’affichera sur la carte de chaque khôlle de la semaine, dans le planning des étudiants. Fonction facultative.</p>';
+      if (P.message) html += '<div class="msg msg-ok" role="status">' + esc(P.message) + '</div>';
+      if (!liste.length) {
+        html += '<div class="etat">Aucune semaine de khôlle à venir trouvée.</div>';
+      } else {
+        html += '<div class="kliste">' + liste.map((w, i) => {
+          const pr = programmeDe(w.classe, w.semaine, w.matiere);
+          return '<button type="button" class="kcarte" data-act="choisir" data-i="' + i + '" style="--c:' + couleurClasse(w.classe) + ';">' +
+            '<span class="kdate"><span>sem.</span><b>' + w.lundi.getDate() + '</b><span>' + MOIS_ABREGE[w.lundi.getMonth()] + '</span></span>' +
+            '<span class="kcorps"><strong>Semaine du ' + esc(formatJourMois(w.lundi)) + '</strong>' +
+            '<span>' + esc(w.classe + ' · ' + w.matiere) + '</span>' +
+            '<span class="' + (pr ? 'statut-ok' : 'statut-aucun') + '">' + (pr ? '✔ Programme ajouté' : 'Aucun programme') + '</span></span>' +
+            '<span class="chevron" aria-hidden="true">›</span></button>';
+        }).join('') + '</div>';
+      }
+      if (toutes.length > liste.length) html += '<button type="button" class="btn-sec" data-act="plus">Voir les semaines suivantes</button>';
+      z.innerHTML = html;
+      P.message = null;
+      lier(z, {
+        plus: () => { P.horizon += 6; renderProgramme(false); },
+        choisir: (el) => { P.choix = P.affiche[Number(el.dataset.i)]; P.etape = 'form'; P.erreur = null; P.suppression = false; renderProgramme(true); },
+      });
+    } else if (P.etape === 'form') {
+      const w = P.choix;
+      const pr = programmeDe(w.classe, w.semaine, w.matiere);
+      z.innerHTML = '<button type="button" class="btn-retour" data-act="retour">‹ Retour</button>' +
+        '<h2 class="edit-titre" tabindex="-1">Programme de la semaine</h2>' +
+        '<p class="edit-aide">Semaine du ' + esc(formatJourMois(w.lundi)) + ' · ' + esc(w.classe + ' · ' + w.matiere) + '</p>' +
+        '<div class="champ-edit"><label for="p-lien">Lien du programme</label>' +
+        '<input id="p-lien" type="url" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="https://cahier-de-prepa.fr/…" value="' + esc(pr ? pr.lien : '') + '">' +
+        '<p class="edit-note-neutre">Sur Cahier de prépa : appui long (ou clic droit) sur le document, puis « Copier l’adresse du lien ». ' +
+        'Les étudiants devront peut-être s’y connecter.</p></div>' +
+        '<div class="champ-edit"><label for="p-texte">Précision (facultatif)</label>' +
+        '<input id="p-texte" type="text" maxlength="120" placeholder="Ex : chapitres 3 et 4, exercices 1 à 12" value="' + esc(pr ? pr.texte : '') + '"></div>' +
+        (P.erreur ? erreurHtml(P.erreur) : '') +
+        '<button type="button" class="btn-gros" data-act="enregistrer">Enregistrer le programme</button>' +
+        (pr ? (P.suppression
+          ? '<div class="bonus-confirm"><span>Retirer ce programme ?</span><button type="button" class="btn-sec danger" data-act="supprimer-oui">Oui, retirer</button><button type="button" class="btn-sec" data-act="supprimer-non">Non</button></div>'
+          : '<button type="button" class="btn-lien" data-act="supprimer">Retirer le programme</button>') : '');
+      lier(z, {
+        retour: () => { P.etape = 'liste'; P.erreur = null; renderProgramme(true); },
+        supprimer: () => { P.suppression = true; renderProgramme(false); },
+        'supprimer-non': () => { P.suppression = false; renderProgramme(false); },
+        'supprimer-oui': async (btn) => {
+          occupe(btn, 'Suppression…');
+          try {
+            await executer('programme_supprimer', { nom: etat.cle, classe: w.classe, semaine: w.semaine, matiere: w.matiere });
+            majProgrammeLocal(w.classe, w.semaine, w.matiere, '', '', '');
+            P.message = '✔ Programme retiré.'; P.etape = 'liste'; P.erreur = null;
+          } catch (e) { P.erreur = e.message; P.suppression = false; }
+          renderProgramme(true);
+        },
+        enregistrer: async (btn) => {
+          const lien = z.querySelector('#p-lien').value.trim();
+          const texte = z.querySelector('#p-texte').value.trim();
+          const echec = (m) => { P.erreur = m; renderProgramme(false); };
+          if (!lienProgrammeValide(lien)) return echec('Collez un lien complet commençant par https://');
+          occupe(btn, 'Enregistrement…');
+          try {
+            await executer('programme_enregistrer', { nom: etat.cle, classe: w.classe, semaine: w.semaine, matiere: w.matiere, lien: lien, texte: texte });
+            majProgrammeLocal(w.classe, w.semaine, w.matiere, lien, texte, etat.cle);
+            P.message = '✔ Programme enregistré. Il apparaît sur les cartes de la semaine.'; P.etape = 'liste'; P.erreur = null;
+          } catch (e) { P.erreur = e.message; }
+          renderProgramme(true);
+        },
+      });
+    }
+    if (focus) focaliser(z);
+  }
+
+  /* ================================================================== */
   /* ONGLET DÉPLACER                                                     */
   /* ================================================================== */
 
@@ -754,7 +867,7 @@
     init: function (nouvelEtat) {
       etat = nouvelEtat;
       B.ecran = 'liste'; B.suppression = null; B.message = null; B.erreur = null;
-      resetT(); resetD();
+      resetT(); resetD(); resetP();
     },
     /** Ouvre directement le formulaire de déplacement d'une khôlle (bouton « Déplacer » du planning). */
     demarrerDeplacement: function (it) {
@@ -768,6 +881,7 @@
       if (id === 'bonus') chargerBonus();
       else if (id === 'rattrapages') chargerRattrapagesProf();
       else if (id === 'deplacer') renderDeplacer(false);
+      else if (id === 'programme') ouvrirProgramme();
     },
   };
 })();

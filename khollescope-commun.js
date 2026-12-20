@@ -20,6 +20,7 @@ const ONGLETS = {
 
 const ONGLET_EXPORT_WEB = "Export Web";
 const ONGLET_RATTRAPAGES = "Rattrapages";
+const ONGLET_PROGRAMMES = "Programmes";
 
 // Emplacements des 3 zones dans l'onglet "Export Web" (0-indexé : ligne 1 = index 0).
 const ZONE_PIVOT = { ligne: 0, colonne: 0 }; // A1
@@ -926,6 +927,93 @@ function afficherErreur(zoneResultats, message) {
   zoneResultats.innerHTML = '<div class="etat erreur">' + escapeHtml(message) + '</div>';
 }
 
+/* ------------------------------------------------------------------ */
+/* Programmes de khôlle : lien (Cahier de prépa, Drive…) saisi par le  */
+/* professeur, affiché sur les cartes de la classe, de la semaine et   */
+/* de la matière correspondantes (onglet « Programmes » du classeur).  */
+/* ------------------------------------------------------------------ */
+
+let _programmes = null;          // null tant que non chargé
+let _promesseProgrammes = null;
+
+function lienProgrammeValide(url) {
+  return /^https:\/\/[^\s"'<>]+$/i.test(String(url || ''));
+}
+
+function cleProgramme(classe, semaine, matiere) {
+  return String(classe).toUpperCase() + '|' + Number(semaine) + '|' + normaliserTexte(matiere || '');
+}
+
+/** Charge (une seule fois) la liste des programmes ; en cas de problème, liste vide et page inchangée. */
+function chargerProgrammes() {
+  if (_promesseProgrammes) return _promesseProgrammes;
+  _promesseProgrammes = chargerOnglet(ONGLET_PROGRAMMES).then((rows) => {
+    const liste = [];
+    for (const row of rows) {
+      if (!row) continue;
+      const c = (i) => (row[i] === undefined || row[i] === null ? '' : String(row[i]).trim());
+      const classe = c(0).toUpperCase();
+      const semaine = parseInt(c(1), 10);
+      // Lignes incomplètes, en-tête ou feuille de repli (onglet absent) : ignorées.
+      if (!CLASSES_CONNUES.includes(classe) || isNaN(semaine) || !c(2) || !lienProgrammeValide(c(3))) continue;
+      liste.push({ classe: classe, semaine: semaine, matiere: c(2), lien: c(3), texte: c(4), auteur: c(5) });
+    }
+    _programmes = liste;
+    return liste;
+  }).catch((e) => {
+    console.error(e);
+    _programmes = [];
+    return [];
+  });
+  return _promesseProgrammes;
+}
+
+function programmeDe(classe, semaine, matiere) {
+  const cle = cleProgramme(classe, semaine, matiere);
+  return (_programmes || []).find(p => cleProgramme(p.classe, p.semaine, p.matiere) === cle) || null;
+}
+
+/** Met à jour la liste en mémoire juste après un enregistrement (lien vide = suppression). */
+function majProgrammeLocal(classe, semaine, matiere, lien, texte, auteur) {
+  const cle = cleProgramme(classe, semaine, matiere);
+  _programmes = (_programmes || []).filter(p => cleProgramme(p.classe, p.semaine, p.matiere) !== cle);
+  if (lien) _programmes.push({ classe: String(classe).toUpperCase(), semaine: Number(semaine), matiere: matiere, lien: lien, texte: texte || '', auteur: auteur || '' });
+  _promesseProgrammes = Promise.resolve(_programmes);
+  remplirProgrammes(document);
+}
+
+function injecterStyleProgramme() {
+  if (document.getElementById('style-programme')) return;
+  const st = document.createElement('style');
+  st.id = 'style-programme';
+  st.textContent =
+    '.billet-programme:empty { display:none; }' +
+    '.billet-programme { margin-top:.5rem; display:flex; flex-direction:column; gap:.2rem; }' +
+    '.lien-programme { display:inline-block; align-self:flex-start; padding:.4rem .75rem; border-radius:999px; background:#E8EEF6; color:#1F3F6B; font-weight:700; font-size:.88rem; text-decoration:none; min-height:36px; box-sizing:border-box; line-height:1.6; }' +
+    '.lien-programme:focus-visible { outline:3px solid #C99A3D; outline-offset:2px; }' +
+    '.texte-programme { font-size:.85rem; color:#5E5A50; }';
+  document.head.appendChild(st);
+}
+
+/** Remplit les emplacements « programme » des cartes affichées dans `racine`. */
+function remplirProgrammes(racine) {
+  const index = {};
+  (_programmes || []).forEach(p => { index[cleProgramme(p.classe, p.semaine, p.matiere)] = p; });
+  racine.querySelectorAll('[data-prog-cle]').forEach((el) => {
+    const p = index[el.getAttribute('data-prog-cle')];
+    if (!p || !lienProgrammeValide(p.lien)) { el.innerHTML = ''; return; }
+    el.innerHTML = '<a class="lien-programme" href="' + escapeHtml(p.lien) + '" target="_blank" rel="noopener noreferrer">📄 Programme de khôlle</a>' +
+      (p.texte ? '<span class="texte-programme">' + escapeHtml(p.texte) + '</span>' : '');
+  });
+}
+
+function activerProgrammes(racine) {
+  if (!racine.querySelector('[data-prog-cle]')) return;
+  injecterStyleProgramme();
+  if (_programmes !== null) { remplirProgrammes(racine); return; }
+  chargerProgrammes().then(() => remplirProgrammes(racine));
+}
+
 /**
  * Jours fériés légaux en France métropolitaine (hors Alsace-Moselle) : fêtes fixes et fêtes
  * mobiles calculées à partir de Pâques (algorithme de Meeus/Jones/Butcher).
@@ -1205,6 +1293,11 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
           ? '<span class="badge-maths">Durée variable selon la semaine</span>'
           : '') +
 
+        (!reporte && !item.rattrapage && options.afficherProgrammes !== false && item.matiere &&
+         item.numeroSemaine !== null && item.numeroSemaine !== undefined && item.classe
+          ? '<div class="billet-programme" data-prog-cle="' + escapeHtml(cleProgramme(item.classe, item.numeroSemaine, item.matiere)) + '"></div>'
+          : '') +
+
         (nomFerie
           ? '<div class="bandeau-ferie" role="note">⚠ Jour férié (' + escapeHtml(nomFerie) + ') : ' +
             (item.rattrapage ? 'ce rattrapage doit être déplacé.' : 'cette khôlle doit être déplacée.') + '</div>' +
@@ -1218,6 +1311,7 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
     }
 
     zoneResultats.innerHTML = html;
+    if (options.afficherProgrammes !== false) activerProgrammes(zoneResultats);
 
     if (options.surDeplacerFerie) {
       zoneResultats.querySelectorAll('button.btn-ferie').forEach(b => {

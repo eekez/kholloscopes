@@ -22,14 +22,14 @@
   const SHEET_ID = "1jxBFq5x4I5X9-W7dQ_y7QSduLn1nvqz15pPeeyQqyg8";
   // URL de l'application web Apps Script (Code.gs, « …/exec »). Vide = onglets Bonus / Rattrapages /
   // Déplacer affichent « disponible prochainement ».
-  const URL_SCRIPT = "https://script.google.com/macros/s/AKfycbxlIH_DBWwAqVaWlghxGxs3qq92M2gPYqbxaIV2OepDHULwj4goO-ZQqFAb0SQbAF8P/exec";
+  const URL_SCRIPT = "";
 </script>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="khollescope-style.css?v=1">
-<link rel="stylesheet" href="khollescope-edition.css?v=2">
+<link rel="stylesheet" href="khollescope-edition.css?v=3">
 <style>
   /* ---- Onglets (Planning / Bilan) ---- */
   .onglets { display:flex; gap:.1rem; position:sticky; top:0; z-index:5; background:var(--fond, #F6F1E7);
@@ -41,6 +41,17 @@
   .onglet[aria-selected="true"] { color:#2F4F3E; border-bottom-color:#2F4F3E; }
   .onglet:focus-visible { outline:2px solid #C99A3D; outline-offset:-2px; }
   [role="tabpanel"][hidden] { display:none; }
+
+  /* ---- Notification « lot déclaré » ---- */
+  .onglet { position:relative; }
+  .pastille-nouveau { position:absolute; top:.3rem; right:.15rem; width:.75rem; height:.75rem; border-radius:50%; background:#C0392B; border:2px solid #F6F1E7; }
+  .bandeau-lots { margin:.75rem 0 0; padding:.8rem 1rem; border-radius:12px; background:#E3F0E6; color:#1F4A30; border:2px solid #27593A;
+    display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .75rem; }
+  .bandeau-lots p { margin:0; flex-basis:100%; font-weight:600; line-height:1.4; }
+  .bandeau-lots button { font:inherit; font-weight:700; min-height:44px; padding:.5rem 1rem; border-radius:10px; cursor:pointer; }
+  .bandeau-lots .b-voir { background:#2F4F3E; color:#fff; border:0; }
+  .bandeau-lots .b-ok { background:#fff; color:#2F4F3E; border:2px solid #2F4F3E; }
+  .bandeau-lots button:focus-visible { outline:3px solid #C99A3D; outline-offset:2px; }
 
   /* ---- Bilan ---- */
   .bilan-statut { margin:.75rem 0 .75rem; color:#6B6B6B; font-size:.9rem; }
@@ -100,12 +111,15 @@
     <button type="button" class="btn-rechercher" id="btn-rechercher">Afficher mon planning</button>
   </section>
 
+  <div id="bandeau-lots" class="bandeau-lots" role="status" hidden></div>
+
   <div class="onglets" role="tablist" aria-label="Sections">
     <button type="button" class="onglet" role="tab" id="onglet-planning" aria-controls="panneau-planning" aria-selected="true"><span class="ico" aria-hidden="true">📅</span>Planning</button>
-    <button type="button" class="onglet" role="tab" id="onglet-bilan" aria-controls="panneau-bilan" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">📊</span>Bilan</button>
+    <button type="button" class="onglet" role="tab" id="onglet-bilan" aria-controls="panneau-bilan" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">📊</span>Bilan<span class="pastille-nouveau" id="pastille-bilan" hidden></span></button>
     <button type="button" class="onglet" role="tab" id="onglet-bonus" aria-controls="panneau-bonus" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">➕</span>Bonus</button>
     <button type="button" class="onglet" role="tab" id="onglet-rattrapages" aria-controls="panneau-rattrapages" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">🕘</span>Rattrapages</button>
     <button type="button" class="onglet" role="tab" id="onglet-deplacer" aria-controls="panneau-deplacer" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">↔️</span>Déplacer</button>
+    <button type="button" class="onglet" role="tab" id="onglet-programme" aria-controls="panneau-programme" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">📄</span>Programme</button>
   </div>
 
   <section id="panneau-planning" role="tabpanel" aria-labelledby="onglet-planning">
@@ -127,14 +141,18 @@
   <section id="panneau-deplacer" role="tabpanel" aria-labelledby="onglet-deplacer" hidden>
     <div id="zone-deplacer"></div>
   </section>
+
+  <section id="panneau-programme" role="tabpanel" aria-labelledby="onglet-programme" hidden>
+    <div id="zone-programme"></div>
+  </section>
 </main>
 
 <footer>
   Les données proviennent du colloscope tenu par l'établissement — en cas d'écart constaté, merci de le signaler pour correction.
 </footer>
 
-<script src="khollescope-commun.js?v=11"></script>
-<script src="khollescope-edition.js?v=2"></script>
+<script src="khollescope-commun.js?v=12"></script>
+<script src="khollescope-edition.js?v=3"></script>
 <script>
 (function () {
   "use strict";
@@ -146,7 +164,7 @@
 
   // ---- Onglets ----
   const CLE_STOCKAGE_ONGLET = 'khollescope_onglet_prof';
-  const IDS_ONGLETS = ['planning', 'bilan', 'bonus', 'rattrapages', 'deplacer'];
+  const IDS_ONGLETS = ['planning', 'bilan', 'bonus', 'rattrapages', 'deplacer', 'programme'];
   const onglets = {}, panneaux = {};
   IDS_ONGLETS.forEach(k => {
     onglets[k] = document.getElementById('onglet-' + k);
@@ -154,8 +172,77 @@
   });
   let ongletActif = 'planning';
 
+  // ---- Notification « lot déclaré » (mémorisée sur l'appareil) ----
+  // Un lot est « déclaré » pour la personne quand sa date de déclaration est renseignée dans le tableur
+  // (colonne L pour les professeurs du lycée, M pour les extérieurs). On retient, par nom et par appareil,
+  // les lots déjà vus : tout lot déclaré et pas encore vu déclenche un bandeau et une pastille sur « Bilan ».
+  const CLE_LOTS_VUS = 'khollescope_lots_vus_';
+  const bandeauLots = document.getElementById('bandeau-lots');
+  const pastilleBilan = document.getElementById('pastille-bilan');
+  let notifLots = null; // { cle, declares: [indices] } tant que la personne n'a pas pris connaissance
+
+  function lotsDeclaresDe(cle, exportWeb) {
+    const d = exportWeb.detailParNom && exportWeb.detailParNom[cle];
+    if (!d) return null; // colonnes détaillées pas encore ajoutées dans « Export Web »
+    const decl = d.statut === 'E' ? exportWeb.declarations.ext : exportWeb.declarations.lycee;
+    const res = {};
+    decl.forEach((date, i) => { if (date) res[i] = date; });
+    return res;
+  }
+
+  function masquerNotifLots() {
+    bandeauLots.hidden = true;
+    bandeauLots.innerHTML = '';
+    pastilleBilan.hidden = true;
+  }
+
+  function marquerLotsVus() {
+    if (!notifLots) return;
+    try { localStorage.setItem(CLE_LOTS_VUS + notifLots.cle, JSON.stringify(notifLots.declares)); } catch (e) { /* stockage indisponible */ }
+    notifLots = null;
+    masquerNotifLots();
+  }
+
+  function verifierNouveauxLots(cle, exportWeb) {
+    notifLots = null;
+    masquerNotifLots();
+    if (!cle) return;
+    const actuels = lotsDeclaresDe(cle, exportWeb);
+    if (!actuels) return;
+    const indices = Object.keys(actuels).map(Number);
+    const clef = CLE_LOTS_VUS + normaliserTexte(cle);
+    let vus = null;
+    try { vus = JSON.parse(localStorage.getItem(clef)); } catch (e) { vus = null; }
+    if (!Array.isArray(vus)) {
+      // Premier passage sur cet appareil : on mémorise l'état actuel sans notifier les lots déjà déclarés.
+      try { localStorage.setItem(clef, JSON.stringify(indices)); } catch (e) { /* ignoré */ }
+      return;
+    }
+    // Un lot redevenu non déclaré est oublié, pour être notifié de nouveau s'il est re-déclaré.
+    if (vus.some(i => !indices.includes(i))) {
+      vus = vus.filter(i => indices.includes(i));
+      try { localStorage.setItem(clef, JSON.stringify(vus)); } catch (e) { /* ignoré */ }
+    }
+    const nouveaux = indices.filter(i => !vus.includes(i));
+    if (!nouveaux.length) return;
+
+    notifLots = { cle: normaliserTexte(cle), declares: indices };
+    const nums = nouveaux.map(i => String(i + 1));
+    const texte = nouveaux.length === 1
+      ? '🔔 Le lot ' + (nouveaux[0] + 1) + ' est déclaré (le ' + formatDateCourte(actuels[nouveaux[0]]) + ').'
+      : '🔔 Les lots ' + nums.slice(0, -1).join(', ') + ' et ' + nums[nums.length - 1] + ' sont déclarés.';
+    bandeauLots.innerHTML = '<p>' + escapeHtml(texte) + '</p>' +
+      '<button type="button" class="b-voir">Voir mon bilan</button>' +
+      '<button type="button" class="b-ok">OK</button>';
+    bandeauLots.querySelector('.b-voir').addEventListener('click', () => activerOnglet('bilan'));
+    bandeauLots.querySelector('.b-ok').addEventListener('click', marquerLotsVus);
+    bandeauLots.hidden = false;
+    pastilleBilan.hidden = false;
+  }
+
   function activerOnglet(id) {
     ongletActif = id;
+    if (id === 'bilan') marquerLotsVus();
     for (const k of IDS_ONGLETS) {
       const actif = k === id;
       onglets[k].setAttribute('aria-selected', actif ? 'true' : 'false');
@@ -212,6 +299,7 @@
       const lundisParSemaine = construireLundisParSemaine(rowsParClasse);
       const itemsBilan = toutes.slice();
       afficherBilan(zoneBilan, nom, exportWeb, { items: itemsBilan, lundisParSemaine });
+      verifierNouveauxLots(trouverCleNom(nom, exportWeb.heuresParNom), exportWeb);
 
       // État partagé avec les onglets d'édition (Bonus / Rattrapages / Déplacer).
       const etatEdition = {
@@ -226,12 +314,13 @@
           try {
             etatEdition.exportWeb = await chargerExportWeb();
             afficherBilan(zoneBilan, nom, etatEdition.exportWeb, { items: itemsBilan, lundisParSemaine });
+            verifierNouveauxLots(etatEdition.cle, etatEdition.exportWeb);
           } catch (e) { console.error(e); }
         },
       };
       if (window.EDITION) {
         EDITION.init(etatEdition);
-        if (ongletActif === 'bonus' || ongletActif === 'rattrapages' || ongletActif === 'deplacer') EDITION.surOnglet(ongletActif);
+        if (['bonus', 'rattrapages', 'deplacer', 'programme'].includes(ongletActif)) EDITION.surOnglet(ongletActif);
       }
       const itemsClasses = toutes.slice();
       const rendrePlanning = (rattrapages) => {
