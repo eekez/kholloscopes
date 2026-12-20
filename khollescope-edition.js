@@ -1,10 +1,10 @@
 /**
- * khollescope-edition.js — onglets d'édition de prof.html : Bonus, Remplacer, Déplacer.
+ * khollescope-edition.js — onglets d'édition de prof.html : Bonus, Rattrapages, Déplacer.
  *
  * Ces onglets écrivent dans le classeur via l'application web Apps Script (Code.gs, URL dans la
  * constante URL_SCRIPT de prof.html). Dépend de khollescope-commun.js (extraireCreneaux, etc.).
  * prof.html appelle EDITION.init(etat) après chaque recherche, et EDITION.surOnglet(id) quand
- * on change d'onglet. etat = { nom, cle, exportWeb, rowsParClasse, lundisParSemaine, surModification }.
+ * on change d'onglet. etat = { nom, cle, exportWeb,  rowsParClasse, lundisParSemaine, surModification, surRattrapage }.
  */
 (function () {
   'use strict';
@@ -156,6 +156,13 @@
       .sort(comparerCreneaux);
   }
 
+  /** Khôlles jusqu'à `horizon` semaines à partir d'aujourd'hui ; `reste` indique s'il y en a au-delà. */
+  function visibles(tous, horizon) {
+    const fin = aujourdhui();
+    fin.setDate(fin.getDate() + horizon * 7);
+    return { liste: tous.filter((it) => it.date <= fin), reste: tous.some((it) => it.date > fin) };
+  }
+
   function htmlCartes(liste, avecProf) {
     return '<div class="kliste">' + liste.map((it, i) => {
       const d = it.date;
@@ -165,6 +172,7 @@
         '<span class="kcorps"><strong>' + esc(it.classe) + ' – Groupe ' + it.groupeIndex + '</strong>' +
         '<span>' + esc(details) + '</span>' +
         (avecProf ? '<span>' + esc((it.civilite ? it.civilite + ' ' : '') + it.nom) + '</span>' : '') +
+        (nomJourFerie(d) ? '<span class="ferie-tag">⚠ Jour férié : ' + esc(nomJourFerie(d)) + '</span>' : '') +
         '</span><span class="chevron" aria-hidden="true">›</span></button>';
     }).join('') + '</div>';
   }
@@ -214,7 +222,7 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* Historique (Remplacer / Déplacer) avec bouton Annuler               */
+  /* Historique (Déplacer) avec bouton Annuler               */
   /* ------------------------------------------------------------------ */
 
   function formatQuand(iso) {
@@ -392,121 +400,200 @@
   }
 
   /* ================================================================== */
-  /* ONGLET REMPLACER                                                    */
+  /* ONGLET RATTRAPAGES                                                  */
   /* ================================================================== */
 
-  const R = { etape: 'choix', mode: null, coll: null, tous: [], horizon: 6, choix: null, nouveau: null, erreur: null, idDernier: null };
+  const T = { etape: 'liste', liste: [], message: null, erreur: null, suppression: null, passe: 42, affiche: [], choix: null, eleves: [], creneau: null, noms: [] };
 
-  function resetR() { Object.assign(R, { etape: 'choix', mode: null, coll: null, tous: [], horizon: 6, choix: null, nouveau: null, erreur: null, idDernier: null }); }
-
-  function visibles(tous, horizon) {
-    const fin = aujourdhui();
-    fin.setDate(fin.getDate() + horizon * 7);
-    return { liste: tous.filter((it) => it.date <= fin), reste: tous.some((it) => it.date > fin) };
+  function resetT() {
+    Object.assign(T, { etape: 'liste', message: null, erreur: null, suppression: null, passe: 42, affiche: [], choix: null, eleves: [], creneau: null, noms: [] });
   }
 
-  function renderRemplacer(focus) {
-    const z = zone('remplacer');
+  async function chargerRattrapagesProf() {
+    const z = zone('rattrapages');
     if (!verifierPret(z)) return;
-    const retourDebut = '<button type="button" class="btn-retour" data-act="debut">‹ Retour</button>';
+    if (T.etape !== 'liste') { renderRattrapages(false); return; }
+    z.innerHTML = chargement('Chargement de vos rattrapages…');
+    try {
+      const rep = await executer('rattrapage_lister', { nom: etat.cle });
+      T.liste = rep.liste;
+    } catch (e) {
+      z.innerHTML = erreurHtml(e.message) + '<button type="button" class="btn-sec" id="ratt-reessayer">Réessayer</button>';
+      z.querySelector('#ratt-reessayer').addEventListener('click', chargerRattrapagesProf);
+      return;
+    }
+    renderRattrapages(false);
+  }
 
-    if (R.etape === 'choix') {
-      z.innerHTML = '<h2 class="edit-titre" tabindex="-1">Remplacement</h2>' +
-        '<p class="edit-aide">Que souhaitez-vous faire ?</p>' +
-        '<button type="button" class="btn-choix" data-act="moi"><strong>Quelqu’un me remplace</strong><span>Je ne pourrai pas assurer une de mes khôlles.</span></button>' +
-        '<button type="button" class="btn-choix" data-act="coll"><strong>Je remplace un(e) collègue</strong><span>Je khôlle à la place de quelqu’un d’autre.</span></button>' +
-        '<div id="histo-remplacer"></div>';
+  function horaireRattrapage(debut, fin) { return heureAffichee(debut) + ' – ' + heureAffichee(fin); }
+
+  function renderRattrapages(focus) {
+    const z = zone('rattrapages');
+    if (!verifierPret(z)) return;
+
+    if (T.etape === 'liste') {
+      let html = '<h2 class="edit-titre" tabindex="-1">Rattrapages</h2>' +
+        '<p class="edit-aide">Un étudiant a manqué sa khôlle (maladie…) et la rattrape sur un autre créneau ? Inscrivez-le ici : ' +
+        'le rattrapage apparaîtra dans le planning de l’étudiant et dans le vôtre. Cela ne modifie pas les heures du bilan.</p>';
+      if (T.message) html += '<div class="msg msg-ok" role="status">' + esc(T.message) + '</div>';
+      if (T.erreur) html += erreurHtml(T.erreur);
+      html += '<button type="button" class="btn-gros" data-act="ajouter">＋ Ajouter un rattrapage</button>';
+      html += '<h3 class="edit-sous-titre">Mes rattrapages à venir</h3>';
+      if (!T.liste.length) {
+        html += '<div class="etat">Aucun rattrapage à venir à votre nom.</div>';
+      } else {
+        html += '<ul class="bonus-liste">' + T.liste.map((r) => {
+          const d = depuisChampDate(r.date);
+          const confirmation = T.suppression === r.ligne;
+          return '<li class="bonus-carte"><div class="bonus-haut"><span>' + esc(d ? libelleDate(d) : r.date) + ' · ' + esc(r.horaire) + '</span>' +
+            '<strong>' + esc(r.classe) + ' – G' + esc(r.groupe) + '</strong></div>' +
+            '<div class="bonus-just">' + esc(r.eleve) + '</div>' +
+            '<div class="bonus-haut"><span>' + esc([r.matiere, r.salle ? 'salle ' + r.salle : ''].filter(Boolean).join(' · ')) + '</span></div>' +
+            (confirmation
+              ? '<div class="bonus-confirm"><span>Supprimer ce rattrapage ?</span><button type="button" class="btn-sec danger" data-act="supprimer-oui" data-ligne="' + r.ligne + '">Oui, supprimer</button>' +
+                '<button type="button" class="btn-sec" data-act="supprimer-non">Non</button></div>'
+              : '<button type="button" class="btn-lien" data-act="supprimer" data-ligne="' + r.ligne + '">Supprimer</button>') + '</li>';
+        }).join('') + '</ul>';
+      }
+      z.innerHTML = html;
+      T.message = null; T.erreur = null;
       lier(z, {
-        moi: () => { R.mode = 'moi'; R.tous = kholles(etat.cle, 21); R.etape = 'liste'; R.horizon = 6; renderRemplacer(true); },
-        coll: () => { R.mode = 'coll'; R.etape = 'collegue'; renderRemplacer(true); },
-      });
-      afficherHistorique(z.querySelector('#histo-remplacer'), 'remplacer');
-    } else if (R.etape === 'collegue') {
-      z.innerHTML = retourDebut + '<h2 class="edit-titre" tabindex="-1">Qui remplacez-vous ?</h2>' +
-        '<div class="champ-edit"><label for="r-coll" class="sr-only">Collègue</label><select id="r-coll">' +
-        nomsDisponibles(etat.cle).map((n) => '<option value="' + esc(n) + '"' + (n === R.coll ? ' selected' : '') + '>' + esc(n) + '</option>').join('') +
-        '</select></div><button type="button" class="btn-gros" data-act="voir">Voir ses khôlles</button>';
-      lier(z, {
-        debut: () => { resetR(); renderRemplacer(true); },
-        voir: () => { R.coll = z.querySelector('#r-coll').value; R.tous = kholles(R.coll, 21); R.horizon = 6; R.etape = 'liste'; renderRemplacer(true); },
-      });
-    } else if (R.etape === 'liste') {
-      const v = visibles(R.tous, R.horizon);
-      R.affiche = v.liste;
-      const titre = R.mode === 'moi' ? 'Quelle khôlle doit être remplacée ?' : 'Quelle khôlle de ' + R.coll + ' remplacez-vous ?';
-      z.innerHTML = '<button type="button" class="btn-retour" data-act="retour">‹ Retour</button>' +
-        '<h2 class="edit-titre" tabindex="-1">' + esc(titre) + '</h2>' +
-        (v.liste.length ? htmlCartes(v.liste, false) : '<div class="etat">Aucune khôlle trouvée.</div>') +
-        (v.reste ? '<button type="button" class="btn-sec" data-act="plus">Voir les semaines suivantes</button>' : '');
-      lier(z, {
-        retour: () => { R.etape = R.mode === 'moi' ? 'choix' : 'collegue'; renderRemplacer(true); },
-        plus: () => { R.horizon += 6; renderRemplacer(false); },
-        choisir: (el) => {
-          R.choix = R.affiche[Number(el.dataset.i)];
-          if (R.mode === 'moi') { R.etape = 'qui'; } else { R.nouveau = etat.cle; R.etape = 'confirm'; }
-          R.erreur = null;
-          renderRemplacer(true);
+        ajouter: () => { resetT(); T.etape = 'kholle'; renderRattrapages(true); },
+        supprimer: (el) => { T.suppression = Number(el.dataset.ligne); renderRattrapages(false); },
+        'supprimer-non': () => { T.suppression = null; renderRattrapages(false); },
+        'supprimer-oui': async (el) => {
+          const r = T.liste.find((x) => x.ligne === Number(el.dataset.ligne));
+          if (!r) return;
+          occupe(el, 'Suppression…');
+          try {
+            await executer('rattrapage_supprimer', { nom: etat.cle, ligne: r.ligne, empreinte: r.empreinte });
+            T.message = '✔ Rattrapage supprimé.';
+            apresRattrapage();
+          } catch (e) { T.erreur = e.message; }
+          T.suppression = null;
+          chargerRattrapagesProf();
         },
       });
-    } else if (R.etape === 'qui') {
+    } else if (T.etape === 'kholle') {
+      const fin = aujourdhui();
+      fin.setDate(fin.getDate() + 7);
+      T.affiche = kholles(etat.cle, T.passe).filter((it) => it.date <= fin).reverse();
       z.innerHTML = '<button type="button" class="btn-retour" data-act="retour">‹ Retour</button>' +
-        '<h2 class="edit-titre" tabindex="-1">Qui vous remplace ?</h2>' +
-        '<p class="edit-aide">' + esc(libelleKholle(R.choix)) + '</p>' +
-        '<div class="champ-edit"><label for="r-qui" class="sr-only">Remplaçant</label><select id="r-qui">' +
-        nomsDisponibles(etat.cle).map((n) => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') +
-        '</select></div><button type="button" class="btn-gros" data-act="suite">Continuer</button>';
+        '<h2 class="edit-titre" tabindex="-1">Quelle khôlle l’étudiant a-t-il manquée ?</h2>' +
+        (T.affiche.length ? htmlCartes(T.affiche, false) : '<div class="etat">Aucune khôlle trouvée sur cette période.</div>') +
+        (T.passe < 300 ? '<button type="button" class="btn-sec" data-act="plus">Voir des khôlles plus anciennes</button>' : '');
       lier(z, {
-        retour: () => { R.etape = 'liste'; renderRemplacer(true); },
-        suite: () => { R.nouveau = z.querySelector('#r-qui').value; R.etape = 'confirm'; renderRemplacer(true); },
+        retour: () => { resetT(); chargerRattrapagesProf(); },
+        plus: () => { T.passe += 42; renderRattrapages(false); },
+        choisir: (el) => {
+          T.choix = T.affiche[Number(el.dataset.i)];
+          const rows = etat.rowsParClasse[T.choix.classe];
+          const txt = (rows ? extraireNomsGroupes(rows)[T.choix.groupeIndex] : '') || '';
+          T.noms = txt ? txt.split(', ') : [];
+          T.eleves = [];
+          T.etape = 'eleves'; T.erreur = null;
+          renderRattrapages(true);
+        },
       });
-    } else if (R.etape === 'confirm') {
-      const it = R.choix;
-      const ancien = R.mode === 'moi' ? etat.cle : R.coll;
-      const nouveau = R.nouveau;
-      const phrase = R.mode === 'moi'
-        ? '<strong>' + esc(nouveau) + '</strong> remplacera <strong>vous</strong>'
-        : '<strong>Vous</strong> remplacerez <strong>' + esc(ancien) + '</strong>';
+    } else if (T.etape === 'eleves') {
+      const it = T.choix;
+      z.innerHTML = '<button type="button" class="btn-retour" data-act="retour">‹ Retour</button>' +
+        '<h2 class="edit-titre" tabindex="-1">Qui doit rattraper ?</h2>' +
+        '<p class="edit-aide">' + esc(libelleKholle(it)) + (it.matiere ? ' · ' + esc(it.matiere) : '') + '</p>' +
+        (T.noms.length
+          ? '<fieldset class="champ-edit"><legend class="sr-only">Étudiants</legend>' + T.noms.map((n, i) =>
+              '<label class="radio-gros"><input type="checkbox" name="r-eleve" value="' + esc(n) + '"' + (T.eleves.indexOf(n) >= 0 ? ' checked' : '') + '> ' + esc(n) + '</label>').join('') + '</fieldset>'
+          : '<div class="msg msg-attention" role="note">Les noms des étudiants de ce groupe n’ont pas été trouvés dans le colloscope : le rattrapage ne peut pas être enregistré depuis l’application.</div>') +
+        (T.erreur ? erreurHtml(T.erreur) : '') +
+        (T.noms.length ? '<button type="button" class="btn-gros" data-act="suite">Continuer</button>' : '');
+      lier(z, {
+        retour: () => { T.etape = 'kholle'; T.erreur = null; renderRattrapages(true); },
+        suite: () => {
+          T.eleves = Array.from(z.querySelectorAll('input[name="r-eleve"]:checked')).map((c) => c.value);
+          if (!T.eleves.length) { T.erreur = 'Cochez au moins un étudiant.'; renderRattrapages(false); return; }
+          const p = plageHoraire(T.choix.horaireLigne);
+          const dem = new Date(); dem.setDate(dem.getDate() + 1);
+          T.creneau = T.creneau || {
+            date: versChampDate(dem), debut: p ? minutesVersChamp(p.debut) : '', fin: p ? minutesVersChamp(p.fin) : '',
+            salle: T.choix.salle || '', kholleur: etat.cle,
+          };
+          T.etape = 'creneau'; T.erreur = null;
+          renderRattrapages(true);
+        },
+      });
+    } else if (T.etape === 'creneau') {
+      const c = T.creneau;
+      z.innerHTML = '<button type="button" class="btn-retour" data-act="retour">‹ Retour</button>' +
+        '<h2 class="edit-titre" tabindex="-1">Sur quel créneau ?</h2>' +
+        '<div class="champ-edit"><label for="t-date">Date du rattrapage</label><input id="t-date" type="date" value="' + c.date + '"></div>' +
+        '<div class="champ-ligne"><div class="champ-edit"><label for="t-debut">De</label><input id="t-debut" type="time" value="' + c.debut + '"></div>' +
+        '<div class="champ-edit"><label for="t-fin">À</label><input id="t-fin" type="time" value="' + c.fin + '"></div></div>' +
+        '<div class="champ-edit"><label for="t-salle">Salle</label><input id="t-salle" type="text" value="' + esc(c.salle) + '"></div>' +
+        '<div class="champ-edit"><label for="t-kh">Khôlleur</label><select id="t-kh">' +
+        [etat.cle].concat(nomsDisponibles(etat.cle)).map((n) => '<option value="' + esc(n) + '"' + (n === c.kholleur ? ' selected' : '') + '>' + esc(n) + (n === etat.cle ? ' (vous)' : '') + '</option>').join('') +
+        '</select></div>' +
+        (T.erreur ? erreurHtml(T.erreur) : '') +
+        '<button type="button" class="btn-gros" data-act="suite">Continuer</button>';
+      lier(z, {
+        retour: () => { T.etape = 'eleves'; T.erreur = null; renderRattrapages(true); },
+        suite: () => {
+          T.creneau = {
+            date: z.querySelector('#t-date').value, debut: z.querySelector('#t-debut').value, fin: z.querySelector('#t-fin').value,
+            salle: z.querySelector('#t-salle').value.trim(), kholleur: z.querySelector('#t-kh').value,
+          };
+          const k = T.creneau;
+          const echec = (m) => { T.erreur = m; renderRattrapages(false); };
+          if (!depuisChampDate(k.date)) return echec('Merci de choisir une date.');
+          if (nomJourFerie(depuisChampDate(k.date))) return echec('Ce jour est férié (' + nomJourFerie(depuisChampDate(k.date)) + ') : choisissez un autre jour.');
+          if (!k.debut || !k.fin) return echec('Merci d’indiquer l’heure de début et l’heure de fin.');
+          if (k.fin <= k.debut) return echec('L’heure de fin doit être après l’heure de début.');
+          T.etape = 'confirm'; T.erreur = null;
+          renderRattrapages(true);
+        },
+      });
+    } else if (T.etape === 'confirm') {
+      const it = T.choix, k = T.creneau, d = depuisChampDate(k.date);
       z.innerHTML = '<button type="button" class="btn-retour" data-act="retour">‹ Retour</button>' +
         '<h2 class="edit-titre" tabindex="-1">Vérifiez avant de valider</h2>' +
-        '<div class="recap"><div>' + esc(libelleKholle(it)) + '</div><div>' + esc([horaireNet(it), it.matiere, it.salle].filter(Boolean).join(' · ')) + '</div>' +
-        '<div class="recap-phrase">' + phrase + '</div></div>' +
-        htmlAvertissements(avertissementsLot([ancien, nouveau], it.numeroSemaine)) +
-        (R.erreur ? erreurHtml(R.erreur) : '') +
-        '<button type="button" class="btn-gros" data-act="valider">Confirmer le remplacement</button>' +
+        '<div class="recap"><div><span class="recap-etiq">Manquée</span> ' + esc(libelleKholle(it)) + (it.matiere ? ' · ' + esc(it.matiere) : '') + '</div>' +
+        '<div><span class="recap-etiq">Étudiant' + (T.eleves.length > 1 ? 's' : '') + '</span> <strong>' + esc(T.eleves.join(', ')) + '</strong></div>' +
+        '<div><span class="recap-etiq">Rattrapage</span> <strong>' + esc(libelleDateLongue(d) + ', ' + horaireRattrapage(k.debut, k.fin)) + '</strong>' +
+        (k.salle ? ' · salle ' + esc(k.salle) : '') + '</div>' +
+        '<div><span class="recap-etiq">Avec</span> ' + esc(k.kholleur) + '</div></div>' +
+        (T.erreur ? erreurHtml(T.erreur) : '') +
+        '<button type="button" class="btn-gros" data-act="valider">Enregistrer le rattrapage</button>' +
         '<button type="button" class="btn-sec" data-act="retour">Modifier</button>';
       lier(z, {
-        retour: () => { R.etape = R.mode === 'moi' ? 'qui' : 'liste'; R.erreur = null; renderRemplacer(true); },
+        retour: () => { T.etape = 'creneau'; T.erreur = null; renderRattrapages(true); },
         valider: async (btn) => {
           occupe(btn, 'Enregistrement…');
-          const resume = 'Remplacement : ' + it.classe + ' groupe ' + it.groupeIndex + ', ' + libelleDate(it.date) + ' — ' + ancien + ' remplacé(e) par ' + nouveau;
           try {
-            const rep = await executer('remplacer', {
-              nom: etat.cle, classe: it.classe, groupe: it.groupeIndex, semaine: it.numeroSemaine, brut: it.brut,
-              ancien: ancien, nouveau: nouveau, resume: resume,
+            const rep = await executer('rattrapage_ajouter', {
+              nom: etat.cle, classe: it.classe, groupe: it.groupeIndex, eleves: T.eleves, date: k.date,
+              matiere: it.matiere || '', debut: k.debut, fin: k.fin, salle: k.salle, kholleur: k.kholleur,
             });
-            R.idDernier = rep.id; R.etape = 'ok'; R.erreur = null;
-            apresModification();
-          } catch (e) { R.erreur = e.message; }
-          renderRemplacer(true);
+            T.resultat = rep; T.etape = 'ok'; T.erreur = null;
+            apresRattrapage();
+          } catch (e) { T.erreur = e.message; }
+          renderRattrapages(true);
         },
       });
-    } else if (R.etape === 'ok') {
+    } else if (T.etape === 'ok') {
+      const dejaLa = T.resultat && T.resultat.ignores ? ' (' + T.resultat.ignores + ' déjà enregistré' + (T.resultat.ignores > 1 ? 's' : '') + ')' : '';
       z.innerHTML = '<h2 class="edit-titre" tabindex="-1">C’est enregistré</h2>' +
-        '<div class="msg msg-ok" role="status">✔ Le remplacement est inscrit dans le colloscope. Le décompte d’heures est déjà à jour ; ' +
-        'le planning affiché peut mettre quelques minutes à se mettre à jour.</div>' +
-        (R.erreur ? erreurHtml(R.erreur) : '') +
-        '<button type="button" class="btn-gros" data-act="autre">Faire un autre remplacement</button>' +
-        '<button type="button" class="btn-sec" data-act="annuler">Annuler ce remplacement</button>';
+        '<div class="msg msg-ok" role="status">✔ Le rattrapage est inscrit' + esc(dejaLa) + '. Il apparaît dans le planning de l’étudiant et dans le vôtre.</div>' +
+        '<button type="button" class="btn-gros" data-act="autre">Ajouter un autre rattrapage</button>' +
+        '<button type="button" class="btn-sec" data-act="fin">Terminer</button>';
       lier(z, {
-        autre: () => { resetR(); renderRemplacer(true); },
-        annuler: async (btn) => {
-          occupe(btn, 'Annulation…');
-          try { await executer('annuler', { nom: etat.cle, id: R.idDernier }); apresModification(); resetR(); renderRemplacer(true); }
-          catch (e) { R.erreur = e.message; renderRemplacer(true); }
-        },
+        autre: () => { resetT(); T.etape = 'kholle'; renderRattrapages(true); },
+        fin: () => { resetT(); chargerRattrapagesProf(); },
       });
     }
     if (focus) focaliser(z);
+  }
+
+  function apresRattrapage() {
+    if (etat && typeof etat.surRattrapage === 'function') etat.surRattrapage();
   }
 
   /* ================================================================== */
@@ -516,6 +603,26 @@
   const D = { etape: 'liste', tous: null, horizon: 6, choix: null, form: null, plan: null, erreur: null, idDernier: null };
 
   function resetD() { Object.assign(D, { etape: 'liste', tous: null, horizon: 6, choix: null, form: null, plan: null, erreur: null, idDernier: null }); }
+
+  function prochainJourOuvre(date) {
+    const d = new Date(date.getTime());
+    do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || nomJourFerie(d));
+    return d;
+  }
+
+  /** Prépare le formulaire de déplacement ; `suggerer` propose le prochain jour ouvré (khôlle un jour férié). */
+  function ouvrirFormDeplacement(it, suggerer) {
+    const p = plageHoraire(it.horaireLigne);
+    D.choix = it;
+    D.form = {
+      date: versChampDate(suggerer ? prochainJourOuvre(it.date) : it.date),
+      debut: p ? minutesVersChamp(p.debut) : '',
+      fin: p ? minutesVersChamp(p.fin) : '',
+      salle: it.salle || '',
+    };
+    D.etape = 'form';
+    D.erreur = null;
+  }
 
   function renderDeplacer(focus) {
     const z = zone('deplacer');
@@ -533,15 +640,8 @@
       lier(z, {
         plus: () => { D.horizon += 6; renderDeplacer(false); },
         choisir: (el) => {
-          D.choix = D.affiche[Number(el.dataset.i)];
-          const p = plageHoraire(D.choix.horaireLigne);
-          D.form = {
-            date: versChampDate(D.choix.date),
-            debut: p ? minutesVersChamp(p.debut) : '',
-            fin: p ? minutesVersChamp(p.fin) : '',
-            salle: D.choix.salle || '',
-          };
-          D.etape = 'form'; D.erreur = null;
+          const it = D.affiche[Number(el.dataset.i)];
+          ouvrirFormDeplacement(it, !!nomJourFerie(it.date));
           renderDeplacer(true);
         },
       });
@@ -568,6 +668,7 @@
           const echec = (m) => { D.erreur = m; renderDeplacer(false); };
           if (!date) return echec('Merci de choisir une date.');
           if (date.getDay() === 0) return echec('Les khôlles ont lieu du lundi au samedi : choisissez un autre jour.');
+          if (nomJourFerie(date)) return echec('Ce jour est férié (' + nomJourFerie(date) + ') : choisissez un autre jour.');
           if (!debut || !fin) return echec('Merci d’indiquer l’heure de début et l’heure de fin.');
           if (fin <= debut) return echec('L’heure de fin doit être après l’heure de début.');
           const semaine = semaineDeDate(date);
@@ -653,11 +754,19 @@
     init: function (nouvelEtat) {
       etat = nouvelEtat;
       B.ecran = 'liste'; B.suppression = null; B.message = null; B.erreur = null;
-      resetR(); resetD();
+      resetT(); resetD();
+    },
+    /** Ouvre directement le formulaire de déplacement d'une khôlle (bouton « Déplacer » du planning). */
+    demarrerDeplacement: function (it) {
+      if (!etat || !etat.cle) return;
+      resetD();
+      ouvrirFormDeplacement(it, true);
+      renderDeplacer(true);
+      window.scrollTo({ top: 0 });
     },
     surOnglet: function (id) {
       if (id === 'bonus') chargerBonus();
-      else if (id === 'remplacer') renderRemplacer(false);
+      else if (id === 'rattrapages') chargerRattrapagesProf();
       else if (id === 'deplacer') renderDeplacer(false);
     },
   };

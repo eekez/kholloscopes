@@ -69,3 +69,5 @@
 .edit-fond { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:50; padding:1rem; }
 .edit-dialogue { background:#fff; border-radius:14px; padding:1.2rem; width:100%; max-width:360px; }
 .edit-dialogue input { width:100%; min-height:50px; font-size:1rem; padding:.5rem .75rem; border:2px solid #CFC7B5; border-radius:10px; box-sizing:border-box; }
+
+.kcorps .ferie-tag { color:#7A4E0B; font-weight:600; }

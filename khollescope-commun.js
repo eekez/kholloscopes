@@ -926,8 +926,65 @@ function afficherErreur(zoneResultats, message) {
   zoneResultats.innerHTML = '<div class="etat erreur">' + escapeHtml(message) + '</div>';
 }
 
+/**
+ * Jours fériés légaux en France métropolitaine (hors Alsace-Moselle) : fêtes fixes et fêtes
+ * mobiles calculées à partir de Pâques (algorithme de Meeus/Jones/Butcher).
+ */
+function datePaques(an) {
+  const a = an % 19, b = Math.floor(an / 100), c = an % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mois = Math.floor((h + l - 7 * m + 114) / 31);
+  const jour = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(an, mois - 1, jour);
+}
+
+const _cacheJoursFeries = {};
+function joursFeries(an) {
+  if (_cacheJoursFeries[an]) return _cacheJoursFeries[an];
+  const cle = (d) => d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  const apresPaques = (n) => { const d = datePaques(an); d.setDate(d.getDate() + n); return d; };
+  const liste = [
+    [new Date(an, 0, 1), 'Jour de l’an'],
+    [apresPaques(1), 'Lundi de Pâques'],
+    [new Date(an, 4, 1), 'Fête du Travail'],
+    [new Date(an, 4, 8), 'Victoire 1945'],
+    [apresPaques(39), 'Ascension'],
+    [apresPaques(50), 'Lundi de Pentecôte'],
+    [new Date(an, 6, 14), 'Fête nationale'],
+    [new Date(an, 7, 15), 'Assomption'],
+    [new Date(an, 10, 1), 'Toussaint'],
+    [new Date(an, 10, 11), 'Armistice 1918'],
+    [new Date(an, 11, 25), 'Noël'],
+  ];
+  const table = {};
+  liste.forEach(([d, nom]) => { table[cle(d)] = nom; });
+  _cacheJoursFeries[an] = table;
+  return table;
+}
+
+/** Nom du jour férié correspondant à cette date, ou '' si ce n'est pas un jour férié. */
+function nomJourFerie(date) {
+  if (!date) return '';
+  return joursFeries(date.getFullYear())[date.getFullYear() + '-' + (date.getMonth() + 1) + '-' + date.getDate()] || '';
+}
+
+function injecterStyleJoursFeries() {
+  if (document.getElementById('style-jours-feries')) return;
+  const st = document.createElement('style');
+  st.id = 'style-jours-feries';
+  st.textContent =
+    '.billet.ferie { outline:2px solid #E0A93B; }' +
+    '.bandeau-ferie { margin-top:.5rem; padding:.45rem .65rem; border-radius:8px; background:#FFF1D6; color:#7A4E0B; font-size:.85rem; font-weight:600; line-height:1.35; }' +
+    '.btn-ferie { display:block; margin-top:.45rem; min-height:44px; padding:.5rem .9rem; border-radius:10px; border:2px solid #7A4E0B; background:#fff; color:#7A4E0B; font:inherit; font-weight:700; cursor:pointer; }';
+  document.head.appendChild(st);
+}
+
 function afficherResultats(zoneResultats, items, sousTitre, options) {
   options = options || {};
+  if (options.signalerJoursFeries !== false) injecterStyleJoursFeries();
 
   if (items.length === 0) {
     zoneResultats.innerHTML =
@@ -1054,10 +1111,14 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
           : (donneesAffichees.matiere ||
              (reporte ? '' : 'Khôlle'));
 
+      // Jour férié : la khôlle (ou le rattrapage) est à déplacer, sauf si elle est déjà reportée.
+      const nomFerie = (!reporte && options.signalerJoursFeries !== false) ? nomJourFerie(item.date) : '';
+
       html +=
         '<article class="billet' +
         (isMathsTB1 ? ' maths-tb1' : '') +
         (reporte ? ' reporte' : '') +
+        (nomFerie ? ' ferie' : '') +
         '" style="border-left-color:' + couleurAccent + ';">' +
 
         (reporte
@@ -1144,11 +1205,25 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
           ? '<span class="badge-maths">Durée variable selon la semaine</span>'
           : '') +
 
+        (nomFerie
+          ? '<div class="bandeau-ferie" role="note">⚠ Jour férié (' + escapeHtml(nomFerie) + ') : ' +
+            (item.rattrapage ? 'ce rattrapage doit être déplacé.' : 'cette khôlle doit être déplacée.') + '</div>' +
+            (options.surDeplacerFerie && !item.rattrapage
+              ? '<button type="button" class="btn-ferie" data-ferie="' + itemsAffiches.indexOf(item) + '">Déplacer cette khôlle</button>'
+              : '')
+          : '') +
+
         '</div>' +
         '</article>';
     }
 
     zoneResultats.innerHTML = html;
+
+    if (options.surDeplacerFerie) {
+      zoneResultats.querySelectorAll('button.btn-ferie').forEach(b => {
+        b.addEventListener('click', () => options.surDeplacerFerie(itemsAffiches[Number(b.dataset.ferie)]));
+      });
+    }
 
     const bouton = document.getElementById('btn-semaines-passees');
 

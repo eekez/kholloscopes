@@ -20,16 +20,16 @@
      ============================================================================ -->
 <script>
   const SHEET_ID = "1jxBFq5x4I5X9-W7dQ_y7QSduLn1nvqz15pPeeyQqyg8";
-  // URL de l'application web Apps Script (Code.gs, « …/exec »). Vide = onglets Bonus / Remplacer /
+  // URL de l'application web Apps Script (Code.gs, « …/exec »). Vide = onglets Bonus / Rattrapages /
   // Déplacer affichent « disponible prochainement ».
-  const URL_SCRIPT = "https://script.google.com/macros/s/AKfycby3V6yN59Ko9UQBlIPVawMiAygEnrJY1FeNW6L7phPWJo0ItL-G-dfya_bIcd8oi6JW/exec";
+  const URL_SCRIPT = "";
 </script>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="khollescope-style.css?v=1">
-<link rel="stylesheet" href="khollescope-edition.css?v=1">
+<link rel="stylesheet" href="khollescope-edition.css?v=2">
 <style>
   /* ---- Onglets (Planning / Bilan) ---- */
   .onglets { display:flex; gap:.1rem; position:sticky; top:0; z-index:5; background:var(--fond, #F6F1E7);
@@ -104,7 +104,7 @@
     <button type="button" class="onglet" role="tab" id="onglet-planning" aria-controls="panneau-planning" aria-selected="true"><span class="ico" aria-hidden="true">📅</span>Planning</button>
     <button type="button" class="onglet" role="tab" id="onglet-bilan" aria-controls="panneau-bilan" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">📊</span>Bilan</button>
     <button type="button" class="onglet" role="tab" id="onglet-bonus" aria-controls="panneau-bonus" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">➕</span>Bonus</button>
-    <button type="button" class="onglet" role="tab" id="onglet-remplacer" aria-controls="panneau-remplacer" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">🔁</span>Remplacer</button>
+    <button type="button" class="onglet" role="tab" id="onglet-rattrapages" aria-controls="panneau-rattrapages" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">🕘</span>Rattrapages</button>
     <button type="button" class="onglet" role="tab" id="onglet-deplacer" aria-controls="panneau-deplacer" aria-selected="false" tabindex="-1"><span class="ico" aria-hidden="true">↔️</span>Déplacer</button>
   </div>
 
@@ -120,8 +120,8 @@
     <div id="zone-bonus"></div>
   </section>
 
-  <section id="panneau-remplacer" role="tabpanel" aria-labelledby="onglet-remplacer" hidden>
-    <div id="zone-remplacer"></div>
+  <section id="panneau-rattrapages" role="tabpanel" aria-labelledby="onglet-rattrapages" hidden>
+    <div id="zone-rattrapages"></div>
   </section>
 
   <section id="panneau-deplacer" role="tabpanel" aria-labelledby="onglet-deplacer" hidden>
@@ -133,8 +133,8 @@
   Les données proviennent du colloscope tenu par l'établissement — en cas d'écart constaté, merci de le signaler pour correction.
 </footer>
 
-<script src="khollescope-commun.js?v=10"></script>
-<script src="khollescope-edition.js?v=1"></script>
+<script src="khollescope-commun.js?v=11"></script>
+<script src="khollescope-edition.js?v=2"></script>
 <script>
 (function () {
   "use strict";
@@ -146,7 +146,7 @@
 
   // ---- Onglets ----
   const CLE_STOCKAGE_ONGLET = 'khollescope_onglet_prof';
-  const IDS_ONGLETS = ['planning', 'bilan', 'bonus', 'remplacer', 'deplacer'];
+  const IDS_ONGLETS = ['planning', 'bilan', 'bonus', 'rattrapages', 'deplacer'];
   const onglets = {}, panneaux = {};
   IDS_ONGLETS.forEach(k => {
     onglets[k] = document.getElementById('onglet-' + k);
@@ -213,7 +213,7 @@
       const itemsBilan = toutes.slice();
       afficherBilan(zoneBilan, nom, exportWeb, { items: itemsBilan, lundisParSemaine });
 
-      // État partagé avec les onglets d'édition (Bonus / Remplacer / Déplacer).
+      // État partagé avec les onglets d'édition (Bonus / Rattrapages / Déplacer).
       const etatEdition = {
         nom: nom,
         cle: trouverCleNom(nom, exportWeb.heuresParNom),
@@ -231,18 +231,34 @@
       };
       if (window.EDITION) {
         EDITION.init(etatEdition);
-        if (ongletActif === 'bonus' || ongletActif === 'remplacer' || ongletActif === 'deplacer') EDITION.surOnglet(ongletActif);
+        if (ongletActif === 'bonus' || ongletActif === 'rattrapages' || ongletActif === 'deplacer') EDITION.surOnglet(ongletActif);
       }
-      toutes.push(...await chargerRattrapages({ nomRecherche: nom }));
-	 const toutesFiltrees = toutes.filter(item => {
-		  const d = new Date(item.date.getTime());
-		  d.setHours(0, 0, 0, 0);
-		  const dSemaine = item.dateSemaine ? new Date(item.dateSemaine.getTime()) : d;
-		  dSemaine.setHours(0, 0, 0, 0);
-		  return d >= DATE_DEBUT_AFFICHAGE || dSemaine >= DATE_DEBUT_AFFICHAGE;
-		});
-      afficherResultats(zoneResultats, fusionnerRattrapages(toutesFiltrees), 'Planning de ' + nom,
-        { afficherClasseGroupe: true, afficherNomProf: false, nomsGroupesParClasse });
+      const itemsClasses = toutes.slice();
+      const rendrePlanning = (rattrapages) => {
+        const tous = itemsClasses.concat(rattrapages);
+        const toutesFiltrees = tous.filter(item => {
+          const d = new Date(item.date.getTime());
+          d.setHours(0, 0, 0, 0);
+          const dSemaine = item.dateSemaine ? new Date(item.dateSemaine.getTime()) : d;
+          dSemaine.setHours(0, 0, 0, 0);
+          return d >= DATE_DEBUT_AFFICHAGE || dSemaine >= DATE_DEBUT_AFFICHAGE;
+        });
+        afficherResultats(zoneResultats, fusionnerRattrapages(toutesFiltrees), 'Planning de ' + nom,
+          {
+            afficherClasseGroupe: true, afficherNomProf: false, nomsGroupesParClasse,
+            // Khôlle un jour férié : bouton qui ouvre l'onglet Déplacer sur cette khôlle.
+            surDeplacerFerie: (typeof URL_SCRIPT !== 'undefined' && URL_SCRIPT) ? (it) => {
+              activerOnglet('deplacer');
+              if (window.EDITION) EDITION.demarrerDeplacement(it);
+            } : null,
+          });
+      };
+      etatEdition.surRattrapage = async function () {
+        // Le planning relit l'onglet Rattrapages : on le rafraîchit après un ajout ou une suppression.
+        await new Promise(r => setTimeout(r, 1500));
+        try { rendrePlanning(await chargerRattrapages({ nomRecherche: nom })); } catch (e) { console.error(e); }
+      };
+      rendrePlanning(await chargerRattrapages({ nomRecherche: nom }));
       afficherDebugNomsSiActive(nomsGroupesParClasse);
     } catch (e) {
       afficherErreur(zoneResultats, 'Impossible de charger le planning pour le moment. Vérifiez votre connexion, ou réessayez plus tard.');
