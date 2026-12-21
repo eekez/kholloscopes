@@ -79,7 +79,12 @@
       const minuteur = setTimeout(() => { nettoyer(); reject(new Error('Le serveur met trop de temps à répondre. Vérifiez votre connexion et réessayez.')); }, 40000);
       function nettoyer() { clearTimeout(minuteur); delete window[nom]; script.remove(); }
       window[nom] = (rep) => { nettoyer(); resolve(rep); };
-      script.onerror = () => { nettoyer(); const e = new Error(MSG_RESEAU); e.reseau = true; reject(e); };
+      script.onerror = () => {
+        nettoyer();
+        const e = new Error(navigator.onLine === false ? 'Vous êtes hors connexion : cette action nécessite internet.' : MSG_RESEAU);
+        e.reseau = true;
+        reject(e);
+      };
       const charge = Object.assign({ op: op, code: localStorage.getItem(CLE_CODE) || '' }, params);
       script.src = URL_SCRIPT + (URL_SCRIPT.indexOf('?') >= 0 ? '&' : '?') +
         'callback=' + nom + '&p=' + encodeURIComponent(JSON.stringify(charge)) + '&_=' + Date.now();
@@ -613,7 +618,7 @@
   /* ONGLET PROGRAMME                                                    */
   /* ================================================================== */
 
-  const P = { etape: 'liste', horizon: 6, affiche: [], choix: null, message: null, erreur: null, suppression: false };
+  const P = { etape: 'liste', horizon: 6, affiche: [], choix: null, message: null, erreur: null, suppression: false, droits: null, exclues: 0 };
 
   /** Adresse du Cahier de prépa de la classe (constante URLS_CAHIER_PREPA de prof.html), ou ''. */
   function urlCahier(classe) {
@@ -621,7 +626,7 @@
     return lienProgrammeValide(u) ? u : '';
   }
 
-  function resetP() { Object.assign(P, { etape: 'liste', horizon: 6, affiche: [], choix: null, message: null, erreur: null, suppression: false }); }
+  function resetP() { Object.assign(P, { etape: 'liste', horizon: 6, affiche: [], choix: null, message: null, erreur: null, suppression: false, droits: null, exclues: 0 }); }
 
   /** Semaines à venir de la personne, une entrée par classe + semaine + matière. */
   function semainesProf() {
@@ -643,6 +648,23 @@
     if (P.etape !== 'liste') { renderProgramme(false); return; }
     z.innerHTML = chargement('Chargement…');
     await chargerProgrammes();
+    if (!P.droits) {
+      // Seules les classes et matières dont la personne est professeur référent(e) sont proposées
+      // (tableau Professeur / Classe / Matière de l'onglet NomsKholleurs ; contrôle refait côté serveur).
+      const cles = [];
+      semainesProf().forEach((w) => {
+        if (!cles.some((c) => c.classe === w.classe && c.matiere === w.matiere)) cles.push({ classe: w.classe, matiere: w.matiere });
+      });
+      try {
+        const rep = cles.length ? await executer('programme_droits', { nom: etat.cle, cles: cles }) : { autorises: [] };
+        P.droits = new Set();
+        cles.forEach((c, i) => { if (rep.autorises[i]) P.droits.add(cleProgramme(c.classe, 0, c.matiere)); });
+      } catch (e) {
+        z.innerHTML = erreurHtml(e.message) + '<button type="button" class="btn-sec" id="prog-reessayer">Réessayer</button>';
+        z.querySelector('#prog-reessayer').addEventListener('click', ouvrirProgramme);
+        return;
+      }
+    }
     renderProgramme(false);
   }
 
@@ -653,14 +675,21 @@
     if (P.etape === 'liste') {
       const fin = aujourdhui();
       fin.setDate(fin.getDate() + P.horizon * 7);
-      const toutes = semainesProf();
+      const toutesBrutes = semainesProf();
+      const toutes = toutesBrutes.filter((w) => P.droits && P.droits.has(cleProgramme(w.classe, 0, w.matiere)));
+      P.exclues = toutesBrutes.length - toutes.length;
       const liste = toutes.filter((w) => w.lundi <= fin);
       P.affiche = liste;
       let html = '<h2 class="edit-titre" tabindex="-1">Programme de khôlle</h2>' +
         '<p class="edit-aide">Collez le lien de votre programme de khôlle (par exemple le PDF déposé sur Cahier de prépa) : ' +
-        'il s’affichera sur la carte de chaque khôlle de la semaine, dans le planning des étudiants. Fonction facultative.</p>';
+        'il s’affichera sur la carte de chaque khôlle de la semaine, dans le planning des étudiants. Fonction facultative, réservée au professeur référent de la classe et de la matière.</p>';
       if (P.message) html += '<div class="msg msg-ok" role="status">' + esc(P.message) + '</div>';
-      if (!liste.length) {
+      if (!toutes.length) {
+        html += '<div class="msg msg-info" role="note">' + (P.exclues
+          ? 'Seul le professeur référent d’une classe et d’une matière peut en modifier le programme, et vous n’êtes référent(e) d’aucune de vos classes. ' +
+            'Si c’est une erreur, prévenez le responsable du colloscope (onglet NomsKholleurs, colonnes V à X).'
+          : 'Aucune semaine de khôlle à venir trouvée.') + '</div>';
+      } else if (!liste.length) {
         html += '<div class="etat">Aucune semaine de khôlle à venir trouvée.</div>';
       } else {
         html += '<div class="kliste">' + liste.map((w, i) => {
@@ -674,6 +703,7 @@
         }).join('') + '</div>';
       }
       if (toutes.length > liste.length) html += '<button type="button" class="btn-sec" data-act="plus">Voir les semaines suivantes</button>';
+      if (toutes.length && P.exclues) html += '<p class="edit-note-neutre">Seules les classes et matières dont vous êtes professeur référent(e) sont proposées.</p>';
       z.innerHTML = html;
       P.message = null;
       lier(z, {
@@ -917,7 +947,8 @@
       try {
         const rep = await appelJsonp('ping', {});
         cible.textContent = rep && rep.ok
-          ? 'Diagnostic : le service répond (' + (Date.now() - t0) + ' ms).'
+          ? 'Diagnostic : le service répond (' + (Date.now() - t0) + ' ms). ' +
+            (rep.sauvegarde ? 'Dernière sauvegarde du classeur : ' + rep.sauvegarde + '.' : 'Aucune sauvegarde automatique enregistrée pour l’instant.')
           : (rep && rep.code ? 'Diagnostic : le service répond mais demande un code d’accès.' : 'Diagnostic : réponse inattendue : ' + JSON.stringify(rep));
       } catch (e) {
         cible.textContent = 'Diagnostic : le service ne répond pas. Vérifiez dans Apps Script (Déployer > Gérer les déploiements) : accès « Tout le monde », exécution « en tant que moi », et une version récente. ' +

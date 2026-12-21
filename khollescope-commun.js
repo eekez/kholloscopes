@@ -49,6 +49,7 @@ const COL_EW = { STATUT: 9, LOT_DEBUT: 10, BONUS_DEBUT: 26, DECL_LABEL: 30, DECL
  * de lignes fixe : chaque ligne est identifiée par son CONTENU, pas sa position.
  */
 async function chargerExportWeb() {
+  _horsLigne = null; // nouveau chargement : l'état « hors ligne » est recalculé
   const rows = await chargerOnglet(ONGLET_EXPORT_WEB);
 
   const pivotBrut = rows[ZONE_PIVOT.ligne] && rows[ZONE_PIVOT.ligne][ZONE_PIVOT.colonne];
@@ -295,7 +296,107 @@ let _compteurCallback = 0;
  * le navigateur. Le mode JSONP (chargement via <script>) n'est pas soumis à
  * cette restriction.
  */
-function chargerOnglet(nomOnglet) {
+/* ------------------------------------------------------------------ */
+/* Mode hors ligne : chaque onglet chargé est mémorisé dans le         */
+/* téléphone (IndexedDB) ; sans réseau, on affiche la dernière copie.  */
+/* Valable pour toutes les pages qui utilisent ce fichier.             */
+/* ------------------------------------------------------------------ */
+
+let _promesseBase = null;
+let _horsLigne = null;     // { t } : date de la plus ancienne copie utilisée à la place du réseau
+let _reseauHS = false;     // le réseau vient d'échouer : on ne réessaie pas à chaque onglet
+
+function baseLocale() {
+  if (_promesseBase) return _promesseBase;
+  _promesseBase = new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      const r = indexedDB.open('khollescope', 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore('onglets'); };
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => resolve(null);
+      r.onblocked = () => resolve(null);
+    } catch (e) { resolve(null); }
+  });
+  return _promesseBase;
+}
+
+function cleMemoire(nomOnglet) { return SHEET_ID + '|' + nomOnglet; }
+
+async function memoriserOnglet(nomOnglet, rows) {
+  const db = await baseLocale();
+  if (!db) return;
+  try { db.transaction('onglets', 'readwrite').objectStore('onglets').put({ t: Date.now(), rows: rows }, cleMemoire(nomOnglet)); } catch (e) { /* ignoré */ }
+}
+
+async function lireOngletMemorise(nomOnglet) {
+  const db = await baseLocale();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const r = db.transaction('onglets').objectStore('onglets').get(cleMemoire(nomOnglet));
+      r.onsuccess = () => resolve(r.result || null);
+      r.onerror = () => resolve(null);
+    } catch (e) { resolve(null); }
+  });
+}
+
+function noterHorsLigne(t) {
+  _horsLigne = { t: _horsLigne ? Math.min(_horsLigne.t, t) : t };
+}
+
+/** { t } si au moins un onglet vient de la copie locale (pas de réseau), sinon null. */
+function infoHorsLigne() { return _horsLigne; }
+
+function libelleHorsLigne() {
+  if (!_horsLigne) return '';
+  const d = new Date(_horsLigne.t);
+  return '📴 Hors connexion : données enregistrées le ' + formatDateCourte(d) + ' à ' + d.getHours() + 'h' + String(d.getMinutes()).padStart(2, '0') +
+    '. Elles ont peut-être changé depuis.';
+}
+
+function htmlBandeauHorsLigne() {
+  return _horsLigne ? '<div class="bandeau-hors-ligne" role="status">' + escapeHtml(libelleHorsLigne()) + '</div>' : '';
+}
+
+function injecterStyleHorsLigne() {
+  if (typeof document === 'undefined' || document.getElementById('style-hors-ligne')) return;
+  const st = document.createElement('style');
+  st.id = 'style-hors-ligne';
+  st.textContent = '.bandeau-hors-ligne { margin:.6rem 0; padding:.6rem .8rem; border-radius:10px; background:#FFF1D6; color:#7A4E0B; font-size:.9rem; font-weight:600; line-height:1.4; }';
+  document.head.appendChild(st);
+}
+
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('online', () => { _reseauHS = false; });
+}
+
+/**
+ * Charge un onglet du classeur. En ligne : données fraîches, mémorisées au passage. Sans réseau
+ * (ou si le réseau échoue) : dernière copie mémorisée, signalée par infoHorsLigne().
+ */
+async function chargerOnglet(nomOnglet) {
+  const horsReseau = (typeof navigator !== 'undefined' && navigator.onLine === false) || _reseauHS;
+  if (horsReseau) {
+    const copie = await lireOngletMemorise(nomOnglet);
+    if (copie) { noterHorsLigne(copie.t); return copie.rows; }
+  }
+  try {
+    const rows = await chargerOngletReseau(nomOnglet);
+    memoriserOnglet(nomOnglet, rows);
+    return rows;
+  } catch (e) {
+    const copie = await lireOngletMemorise(nomOnglet);
+    if (copie) {
+      _reseauHS = true;
+      noterHorsLigne(copie.t);
+      return copie.rows;
+    }
+    throw e;
+  }
+}
+
+function chargerOngletReseau(nomOnglet) {
   return new Promise((resolve, reject) => {
     const nomCallback = '__khollescope_cb_' + (_compteurCallback++);
     const idScript = nomCallback + '_script';
@@ -1073,6 +1174,7 @@ function injecterStyleJoursFeries() {
 function afficherResultats(zoneResultats, items, sousTitre, options) {
   options = options || {};
   if (options.signalerJoursFeries !== false) injecterStyleJoursFeries();
+  injecterStyleHorsLigne();
 
   if (items.length === 0) {
     zoneResultats.innerHTML =
@@ -1109,6 +1211,7 @@ function afficherResultats(zoneResultats, items, sousTitre, options) {
       : itemsFuturs;
 
     let html =
+      (options.bandeauHorsLigne !== false ? htmlBandeauHorsLigne() : '') +
       '<div class="resultats-entete"><h2>' + escapeHtml(sousTitre) + '</h2>' +
       '<span class="compte">' + itemsAffiches.length +
       (itemsAffiches.length > 1 ? ' khôlles' : ' khôlle') +

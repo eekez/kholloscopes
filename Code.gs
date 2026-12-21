@@ -10,6 +10,8 @@
  *   - historique / annuler : journal des déplacements, avec retour en arrière.
  * Les onglets « (élèves) » importent les onglets réels : ils se mettent à jour tout seuls.
  *
+ * Sauvegarde automatique : exécuter une fois installerSauvegardeHebdomadaire() depuis l'éditeur (voir plus bas).
+ *
  * Déploiement : Déployer > Nouveau déploiement > type « Application Web »
  *   Exécuter en tant que : moi — Qui a accès : tout le monde.
  *   Copier l'URL « …/exec » dans prof.html (constante URL_SCRIPT).
@@ -33,6 +35,10 @@ const CONFIG = {
   // Programmes de khôlle : liens (https) vers le PDF déposé par le professeur, affichés sur le planning des étudiants.
   // Seuls ces domaines (et leurs sous-domaines) sont acceptés ; ajoutez le vôtre si besoin.
   PROGRAMMES: { onglet: 'Programmes', domaines: ['cahier-de-prepa.fr', 'drive.google.com', 'docs.google.com'] },
+  // Professeurs référents : tableau « Professeur | Classe | Matière » dans les colonnes V à X de l'onglet NomsKholleurs.
+  // Seul le professeur référent d'une classe et d'une matière peut modifier son programme de khôlle.
+  // (Seules ces trois colonnes sont lues : les numéros INSEE de l'onglet ne sont jamais consultés.)
+  REFERENTS: { onglet: 'NomsKholleurs', premiereLigne: 2, colProf: 22, colClasse: 23, colMatiere: 24 },
   JOURNAL: 'Journal appli',
   LOTS: ['Lot 1', 'Lot 2', 'Lot 3', 'Lot 4'],
   JOURS: ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi']
@@ -64,11 +70,12 @@ function doGet(e) {
 function executer(p) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   switch (p.op) {
-    case 'ping': return { ok: true };
+    case 'ping': return { ok: true, sauvegarde: PropertiesService.getScriptProperties().getProperty('SAUVEGARDE_DATE') || '' };
     case 'bonus_lister': return bonusLister(ss, p);
     case 'historique': return historique(ss, p);
     case 'bonus_ajouter': return avecVerrou(function () { return bonusAjouter(ss, p); });
     case 'bonus_supprimer': return avecVerrou(function () { return bonusSupprimer(ss, p); });
+    case 'programme_droits': return programmeDroits(ss, p);
     case 'programme_enregistrer': return avecVerrou(function () { return programmeEnregistrer(ss, p); });
     case 'programme_supprimer': return avecVerrou(function () { return programmeSupprimer(ss, p); });
     case 'rattrapage_lister': return rattrapageLister(ss, p);
@@ -529,6 +536,71 @@ function rattrapageSupprimer(ss, p) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Droits : qui peut modifier le programme d'une classe et d'une matière */
+/* ------------------------------------------------------------------ */
+
+/** Matière ramenée à un code commun : « Mathématiques », « Maths - Info » → Maths ; « S.V.T » → SVT ; « Physique - Chimie » → PC… */
+function codeMatiere(m) {
+  const t = normaliser(m).replace(/\./g, '').replace(/[-–]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/biotech|^btk$/.test(t)) return 'BTK';
+  if (/\bsvt\b|science.* vie|geolog|biolog/.test(t)) return 'SVT';
+  if (/math|\binfo/.test(t)) return 'Maths';
+  if (/physique|chimie|\bpc\b/.test(t)) return 'PC';
+  if (/anglais|english/.test(t)) return 'Anglais';
+  if (/francais|lettres/.test(t)) return 'Français';
+  if (/\bgeo/.test(t)) return 'Géographie';
+  return t;
+}
+
+/** Nom du bilan correspondant à un texte du type « Lionel PONTON » (le nom le plus long qui termine le texte). */
+function nomDeProfesseur(texte, noms) {
+  const t = normaliser(texte);
+  let meilleur = '';
+  noms.forEach(function (n) {
+    const c = normaliser(n);
+    if ((t === c || t.slice(-(c.length + 1)) === ' ' + c) && c.length > normaliser(meilleur).length) meilleur = n;
+  });
+  return meilleur;
+}
+
+/** Lignes { nom, classe, code } du tableau des professeurs référents. */
+function referentsProgrammes(ss) {
+  const R = CONFIG.REFERENTS;
+  const sh = ss.getSheetByName(R.onglet);
+  if (!sh) throw new Error('L’onglet « ' + R.onglet + ' » est introuvable.');
+  const n = Math.max(sh.getLastRow() - R.premiereLigne + 1, 1);
+  // Lecture limitée aux colonnes V à X.
+  const vals = sh.getRange(R.premiereLigne, R.colProf, n, R.colMatiere - R.colProf + 1).getValues();
+  const noms = nomsConnus(ss);
+  const liste = [];
+  vals.forEach(function (r) {
+    if (!String(r[0]).trim() || !String(r[1]).trim() || !String(r[2]).trim()) return;
+    const nom = nomDeProfesseur(r[0], noms);
+    if (nom) liste.push({ nom: nom, classe: String(r[1]).trim().toUpperCase(), code: codeMatiere(r[2]) });
+  });
+  return liste;
+}
+
+function profAutorise(ss, nomCanon, classe, matiere) {
+  const code = normaliser(codeMatiere(matiere));
+  return referentsProgrammes(ss).some(function (r) {
+    return normaliser(r.nom) === normaliser(nomCanon) && r.classe === String(classe).toUpperCase() && normaliser(r.code) === code;
+  });
+}
+
+/** Pour une liste de { classe, matiere } (telles qu'écrites dans le colloscope) : lesquelles la personne peut-elle modifier ? */
+function programmeDroits(ss, p) {
+  const nom = nomCanonique(ss, p.nom);
+  const cles = Array.isArray(p.cles) ? p.cles.slice(0, 60) : [];
+  const refs = referentsProgrammes(ss).filter(function (r) { return normaliser(r.nom) === normaliser(nom); });
+  const autorises = cles.map(function (c) {
+    const code = normaliser(codeMatiere(c.matiere));
+    return refs.some(function (r) { return r.classe === String(c.classe).toUpperCase() && normaliser(r.code) === code; });
+  });
+  return { ok: true, autorises: autorises, nbReferences: refs.length };
+}
+
+/* ------------------------------------------------------------------ */
 /* Programmes de khôlle (onglet « Programmes », créé au besoin)        */
 /* Colonnes : A Classe | B Semaine | C Matière | D Lien | E Texte |     */
 /*            F Auteur | G Modifié                                      */
@@ -574,9 +646,17 @@ function controlerCleProgramme(p) {
   return { classe: classe, semaine: semaine, matiere: matiere };
 }
 
+function controlerDroitProgramme(ss, auteur, cle) {
+  if (!profAutorise(ss, auteur, cle.classe, cle.matiere)) {
+    throw new Error('Seul(e) le professeur référent de ' + cle.classe + ' en ' + cle.matiere +
+      ' peut modifier ce programme (liste dans l’onglet NomsKholleurs, colonnes V à X).');
+  }
+}
+
 function programmeEnregistrer(ss, p) {
   const auteur = nomCanonique(ss, p.nom);
   const cle = controlerCleProgramme(p);
+  controlerDroitProgramme(ss, auteur, cle);
   const lien = String(p.lien || '').trim();
   if (lien.length > 500 || /[\s"'<>]/.test(lien)) throw new Error('Lien invalide.');
   if (!domaineProgrammeAutorise(lien)) {
@@ -599,6 +679,7 @@ function programmeEnregistrer(ss, p) {
 function programmeSupprimer(ss, p) {
   const auteur = nomCanonique(ss, p.nom);
   const cle = controlerCleProgramme(p);
+  controlerDroitProgramme(ss, auteur, cle);
   const sh = feuilleProgrammes(ss);
   const i = trouverProgramme(lignesProgrammes(sh), cle.classe, cle.semaine, cle.matiere);
   if (i < 0) return { ok: true };
@@ -606,4 +687,57 @@ function programmeSupprimer(ss, p) {
   journaliser(ss, { auteur: auteur, action: 'programme',
     resume: 'Programme supprimé : ' + cle.classe + ' semaine ' + cle.semaine + ' ' + cle.matiere });
   return { ok: true };
+}
+
+/* ------------------------------------------------------------------ */
+/* Sauvegarde hebdomadaire : deux copies du classeur qui se relaient   */
+/* ------------------------------------------------------------------ */
+/* Chaque dimanche à 3 h, une copie complète du classeur est faite dans le dossier « Sauvegardes Colloscopes »  */
+/* (Mon Drive, privé). Les copies portent les emplacements A et B, utilisés tour à tour : la nouvelle copie      */
+/* remplace la plus ancienne, donc on garde toujours la semaine -1 et la semaine -2. L'ancienne copie va à la    */
+/* corbeille Drive (vidée automatiquement au bout de 30 jours). La copie est faite AVANT la suppression de       */
+/* l'ancienne : en cas d'échec, aucune sauvegarde n'est perdue.                                                  */
+
+const SAUVEGARDE = { dossier: 'Sauvegardes Colloscopes', prefixe: 'Sauvegarde Colloscopes' };
+
+function dossierSauvegardes() {
+  const it = DriveApp.getFoldersByName(SAUVEGARDE.dossier);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(SAUVEGARDE.dossier);
+}
+
+/** Appelée chaque semaine par le déclencheur (peut aussi être lancée à la main : elle fait alors tourner les emplacements). */
+function sauvegardeHebdomadaire() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  SpreadsheetApp.flush();
+  const props = PropertiesService.getScriptProperties();
+  const slot = props.getProperty('SAUVEGARDE_SLOT') === 'A' ? 'B' : 'A';
+  const dossier = dossierSauvegardes();
+  const date = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+  const nom = SAUVEGARDE.prefixe + ' (' + slot + ') — ' + date;
+
+  const copie = DriveApp.getFileById(ss.getId()).makeCopy(nom, dossier);
+  // Contrôle minimal : la copie doit avoir le même nombre d'onglets que l'original.
+  if (SpreadsheetApp.openById(copie.getId()).getSheets().length !== ss.getSheets().length) {
+    copie.setTrashed(true);
+    throw new Error('La copie de sauvegarde est incomplète : sauvegarde annulée.');
+  }
+  // La copie est bonne : l'ancienne sauvegarde du même emplacement part à la corbeille.
+  const motif = SAUVEGARDE.prefixe + ' (' + slot + ')';
+  const fichiers = dossier.getFiles();
+  while (fichiers.hasNext()) {
+    const f = fichiers.next();
+    if (f.getId() !== copie.getId() && f.getName().indexOf(motif) === 0) f.setTrashed(true);
+  }
+  props.setProperties({ SAUVEGARDE_SLOT: slot, SAUVEGARDE_DATE: date });
+  journaliser(ss, { auteur: 'Système', action: 'sauvegarde', resume: 'Sauvegarde hebdomadaire : ' + nom });
+  return nom;
+}
+
+/** À exécuter UNE FOIS depuis l'éditeur Apps Script : programme la sauvegarde du dimanche à 3 h et en fait une tout de suite. */
+function installerSauvegardeHebdomadaire() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'sauvegardeHebdomadaire') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('sauvegardeHebdomadaire').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(3).create();
+  return sauvegardeHebdomadaire();
 }
