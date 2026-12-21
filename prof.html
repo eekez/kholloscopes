@@ -22,13 +22,13 @@
   const SHEET_ID = "1jxBFq5x4I5X9-W7dQ_y7QSduLn1nvqz15pPeeyQqyg8";
   // URL de l'application web Apps Script (Code.gs, « …/exec »). Vide = onglets Bonus / Rattrapages /
   // Déplacer affichent « disponible prochainement ».
-  const URL_SCRIPT = "https://script.google.com/macros/s/AKfycbx-ctABYR8KyLRLOoL9hqbYlDPyrFxc6a_cYxnYW_NOV4nm59TKzLmPSArNn5zGO_w/exec";
+  const URL_SCRIPT = "";
   // Adresse du Cahier de prépa de chaque classe : le bouton « Ouvrir le Cahier de prépa » de l'onglet
   // Programme y mène directement. Laisser "" pour une classe sans bouton.
   const URLS_CAHIER_PREPA = {
-    TB1: "https://cahier-de-prepa.fr/tb1-lechesnoy/",
-    TB2: "https://cahier-de-prepa.fr/tb2-lechesnoy/",
-    BCPST1: "https://cahier-de-prepa.fr/bcpst1-lechesnoy/",
+    TB1: "",
+    TB2: "",
+    BCPST1: "",
     BCPST2: "https://cahier-de-prepa.fr/bcpst2-lechesnoy/",
   };
 </script>
@@ -37,7 +37,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="khollescope-style.css?v=1">
-<link rel="stylesheet" href="khollescope-edition.css?v=4">
+<link rel="stylesheet" href="khollescope-edition.css?v=5">
 <style>
   /* ---- Onglets (Planning / Bilan) ---- */
   .onglets { display:flex; gap:.1rem; position:sticky; top:0; z-index:5; background:var(--fond, #F6F1E7);
@@ -162,7 +162,7 @@
 </footer>
 
 <script src="khollescope-commun.js?v=13"></script>
-<script src="khollescope-edition.js?v=6"></script>
+<script src="khollescope-edition.js?v=7"></script>
 <script>
 (function () {
   "use strict";

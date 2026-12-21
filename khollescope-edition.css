@@ -80,3 +80,6 @@
 
 a.btn-sec { display:flex; align-items:center; justify-content:center; text-decoration:none; box-sizing:border-box; text-align:center; }
 .champ-edit .btn-sec { margin:.5rem 0 0; }
+
+.liste-conflits { margin:.4rem 0 .5rem 1.1rem; padding:0; }
+.liste-conflits li { margin:.25rem 0; }

@@ -240,6 +240,100 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Contrôle des chevauchements (déplacements et rattrapages)           */
+  /* ------------------------------------------------------------------ */
+
+  function minutesDe(hhmm) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm || '');
+    return m ? (+m[1]) * 60 + (+m[2]) : null;
+  }
+  function heureMin(min) { return Math.floor(min / 60) + 'h' + (min % 60 ? pad(min % 60) : ''); }
+  function memeJourDate(a, b) {
+    return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  }
+  function motifKholleur(cle) {
+    return new RegExp('(?:^|\\b)' + String(cle).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\b|$)', 'i');
+  }
+  function memeEleve(a, b) {
+    const x = normaliserTexte(a), y = normaliserTexte(b);
+    return !!x && !!y && (x === y || (y.length >= 3 && x.indexOf(y) >= 0) || (x.length >= 3 && y.indexOf(x) >= 0));
+  }
+
+  /**
+   * Relit les onglets du colloscope et les rattrapages juste avant le contrôle : un changement fait depuis
+   * l'ouverture de la page est ainsi pris en compte. Si le réseau échoue, on garde les données déjà chargées.
+   */
+  async function donneesPourControle() {
+    const rows = {};
+    for (const classe of CLASSES_CONNUES) {
+      try { rows[classe] = await chargerOnglet(ONGLETS[classe]); } catch (e) { rows[classe] = etat.rowsParClasse[classe]; }
+      if (rows[classe]) etat.rowsParClasse[classe] = rows[classe];
+    }
+    let ratt = [];
+    try { ratt = await chargerRattrapages({}); } catch (e) { ratt = []; }
+    return { rows: rows, ratt: ratt };
+  }
+
+  /**
+   * Raisons pour lesquelles un créneau (date + heures) chevauche une autre séance :
+   *  - le groupe concerné a déjà une khôlle à ce moment-là (ou, pour un rattrapage, les étudiants cochés) ;
+   *  - un étudiant du groupe a déjà un rattrapage à ce moment-là ;
+   *  - le khôlleur a déjà une khôlle ou un rattrapage à ce moment-là, dans n'importe quelle classe.
+   * o = { classe, groupe, eleves (null = tout le groupe), date, debut, fin, kholleur, ignorer }
+   * « ignorer » désigne la khôlle qu'on déplace, pour ne pas la comparer à elle-même.
+   */
+  function conflitsCreneau(donnees, o) {
+    const debut = minutesDe(o.debut), fin = minutesDe(o.fin);
+    if (debut === null || fin === null) return [];
+    const raisons = [];
+    const ajouter = (t) => { if (raisons.indexOf(t) < 0) raisons.push(t); };
+    const motif = motifKholleur(o.kholleur);
+    const moi = o.kholleur === etat.cle;
+    const quand = (it, plage) => libelleDate(it.date) + ' de ' + heureMin(plage.debut) + ' à ' + heureMin(plage.fin);
+    const qui = (it) => (it.civilite ? it.civilite + ' ' : '') + it.nom;
+
+    for (const classe of CLASSES_CONNUES) {
+      const rows = donnees.rows[classe];
+      if (!rows) continue;
+      const groupes = extraireNomsGroupes(rows);
+      for (const it of extraireCreneaux(rows, classe, {})) {
+        if (!groupes[it.groupeIndex] || !it.matiere || !it.date || estReporte(it)) continue;
+        if (o.ignorer && it.classe === o.ignorer.classe && it.groupeIndex === o.ignorer.groupeIndex &&
+            it.numeroSemaine === o.ignorer.numeroSemaine && it.brut === o.ignorer.brut) continue;
+        if (!memeJourDate(it.date, o.date)) continue;
+        const plage = plageHoraire(it.horaireLigne);
+        if (!plage || !(debut < plage.fin && plage.debut < fin)) continue;
+        if (it.classe === o.classe && it.groupeIndex === o.groupe) {
+          ajouter('Le groupe ' + o.groupe + ' de ' + o.classe + ' a déjà une khôlle' + (it.matiere ? ' de ' + it.matiere : '') + ' le ' + quand(it, plage) + (it.nom ? ' (avec ' + qui(it) + ')' : '') + '.');
+        } else if (motif.test(it.nom || '')) {
+          ajouter((moi ? 'Vous avez' : o.kholleur + ' a') + ' déjà une khôlle le ' + quand(it, plage) + ' : ' + it.classe + ' groupe ' + it.groupeIndex + (it.matiere ? ' (' + it.matiere + ')' : '') + '.');
+        }
+      }
+    }
+
+    for (const r of donnees.ratt) {
+      if (!r.date || !memeJourDate(r.date, o.date)) continue;
+      const plage = plageHoraire(r.horaireLigne);
+      if (!plage || !(debut < plage.fin && plage.debut < fin)) continue;
+      if (r.classe === o.classe && r.groupeIndex === o.groupe && (!o.eleves || o.eleves.some((e) => memeEleve(e, r.eleve)))) {
+        ajouter('L’étudiant ' + r.eleve + ' a déjà un rattrapage le ' + quand(r, plage) + (r.matiere ? ' (' + r.matiere + ')' : '') + '.');
+      } else if (motif.test(r.nom || '')) {
+        ajouter((moi ? 'Vous avez' : o.kholleur + ' a') + ' déjà un rattrapage le ' + quand(r, plage) + ' : ' + r.classe + ' groupe ' + r.groupeIndex + '.');
+      }
+    }
+    return raisons;
+  }
+
+  function htmlConflits(raisons) {
+    if (!raisons || !raisons.length) return '';
+    const vues = raisons.slice(0, 4);
+    return '<div class="msg msg-erreur" role="alert"><strong>Ce créneau n’est pas possible :</strong><ul class="liste-conflits">' +
+      vues.map((r) => '<li>' + esc(r) + '</li>').join('') + '</ul>' +
+      (raisons.length > vues.length ? '<div>… et ' + (raisons.length - vues.length) + ' autre(s).</div>' : '') +
+      '<div>Choisissez un autre jour ou un autre horaire.</div></div>';
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Historique (Déplacer) avec bouton Annuler               */
   /* ------------------------------------------------------------------ */
 
@@ -254,7 +348,7 @@
     conteneur.innerHTML = '';
     let rep;
     try { rep = await executer('historique', { nom: etat.cle }); } catch (e) { return; }
-    const liste = rep.entrees.filter((e) => e.action === action).slice(0, 5);
+    const liste = (rep.entrees || []).filter((e) => e.action === action).slice(0, 5);
     if (!liste.length) return;
     conteneur.innerHTML = '<h3 class="edit-sous-titre">Mes modifications récentes</h3><ul class="histo">' +
       liste.map((e) =>
@@ -296,7 +390,7 @@
     z.innerHTML = chargement('Chargement de vos bonus…');
     try {
       const rep = await executer('bonus_lister', { nom: etat.cle });
-      B.liste = rep.liste;
+      B.liste = rep.liste || [];
       B.erreur = null;
     } catch (e) {
       z.innerHTML = erreurHtml(e.message) + '<button type="button" class="btn-sec" id="bonus-reessayer">Réessayer</button>';
@@ -421,10 +515,10 @@
   /* ONGLET RATTRAPAGES                                                  */
   /* ================================================================== */
 
-  const T = { etape: 'liste', liste: [], message: null, erreur: null, suppression: null, passe: 42, affiche: [], choix: null, eleves: [], creneau: null, noms: [] };
+  const T = { etape: 'liste', liste: [], message: null, erreur: null, suppression: null, passe: 42, affiche: [], choix: null, eleves: [], creneau: null, noms: [], conflits: [] };
 
   function resetT() {
-    Object.assign(T, { etape: 'liste', message: null, erreur: null, suppression: null, passe: 42, affiche: [], choix: null, eleves: [], creneau: null, noms: [] });
+    Object.assign(T, { etape: 'liste', message: null, erreur: null, suppression: null, passe: 42, affiche: [], choix: null, eleves: [], creneau: null, noms: [], conflits: [] });
   }
 
   async function chargerRattrapagesProf() {
@@ -434,7 +528,7 @@
     z.innerHTML = chargement('Chargement de vos rattrapages…');
     try {
       const rep = await executer('rattrapage_lister', { nom: etat.cle });
-      T.liste = rep.liste;
+      T.liste = rep.liste || [];
     } catch (e) {
       z.innerHTML = erreurHtml(e.message) + '<button type="button" class="btn-sec" id="ratt-reessayer">Réessayer</button>';
       z.querySelector('#ratt-reessayer').addEventListener('click', chargerRattrapagesProf);
@@ -551,10 +645,11 @@
         [etat.cle].concat(nomsDisponibles(etat.cle)).map((n) => '<option value="' + esc(n) + '"' + (n === c.kholleur ? ' selected' : '') + '>' + esc(n) + (n === etat.cle ? ' (vous)' : '') + '</option>').join('') +
         '</select></div>' +
         (T.erreur ? erreurHtml(T.erreur) : '') +
+        htmlConflits(T.conflits) +
         '<button type="button" class="btn-gros" data-act="suite">Continuer</button>';
       lier(z, {
-        retour: () => { T.etape = 'eleves'; T.erreur = null; renderRattrapages(true); },
-        suite: () => {
+        retour: () => { T.etape = 'eleves'; T.erreur = null; T.conflits = []; renderRattrapages(true); },
+        suite: async (btn) => {
           T.creneau = {
             date: z.querySelector('#t-date').value, debut: z.querySelector('#t-debut').value, fin: z.querySelector('#t-fin').value,
             salle: z.querySelector('#t-salle').value.trim(), kholleur: z.querySelector('#t-kh').value,
@@ -565,6 +660,15 @@
           if (nomJourFerie(depuisChampDate(k.date))) return echec('Ce jour est férié (' + nomJourFerie(depuisChampDate(k.date)) + ') : choisissez un autre jour.');
           if (!k.debut || !k.fin) return echec('Merci d’indiquer l’heure de début et l’heure de fin.');
           if (k.fin <= k.debut) return echec('L’heure de fin doit être après l’heure de début.');
+          T.conflits = [];
+          occupe(btn, 'Vérification…');
+          // Pas de chevauchement avec une khôlle du groupe, un rattrapage des étudiants cochés ou le khôlleur.
+          const donnees = await donneesPourControle();
+          T.conflits = conflitsCreneau(donnees, {
+            classe: T.choix.classe, groupe: T.choix.groupeIndex, eleves: T.eleves, date: depuisChampDate(k.date),
+            debut: k.debut, fin: k.fin, kholleur: k.kholleur, ignorer: null,
+          });
+          if (T.conflits.length) { T.erreur = null; renderRattrapages(false); return; }
           T.etape = 'confirm'; T.erreur = null;
           renderRattrapages(true);
         },
@@ -778,9 +882,9 @@
   /* ONGLET DÉPLACER                                                     */
   /* ================================================================== */
 
-  const D = { etape: 'liste', tous: null, horizon: 6, choix: null, form: null, plan: null, erreur: null, idDernier: null };
+  const D = { etape: 'liste', tous: null, horizon: 6, choix: null, form: null, plan: null, erreur: null, idDernier: null, conflits: [] };
 
-  function resetD() { Object.assign(D, { etape: 'liste', tous: null, horizon: 6, choix: null, form: null, plan: null, erreur: null, idDernier: null }); }
+  function resetD() { Object.assign(D, { etape: 'liste', tous: null, horizon: 6, choix: null, form: null, plan: null, erreur: null, idDernier: null, conflits: [] }); }
 
   function prochainJourOuvre(date) {
     const d = new Date(date.getTime());
@@ -834,9 +938,10 @@
         '<div class="champ-edit"><label for="d-fin">À</label><input id="d-fin" type="time" value="' + D.form.fin + '"></div></div>' +
         '<div class="champ-edit"><label for="d-salle">Salle</label><input id="d-salle" type="text" value="' + esc(D.form.salle) + '"></div>' +
         (D.erreur ? erreurHtml(D.erreur) : '') +
+        htmlConflits(D.conflits) +
         '<button type="button" class="btn-gros" data-act="suite">Continuer</button>';
       lier(z, {
-        retour: () => { D.etape = 'liste'; D.erreur = null; renderDeplacer(true); },
+        retour: () => { D.etape = 'liste'; D.erreur = null; D.conflits = []; renderDeplacer(true); },
         suite: async (btn) => {
           const date = depuisChampDate(z.querySelector('#d-date').value);
           const debut = z.querySelector('#d-debut').value;
@@ -856,8 +961,16 @@
             minutesVersChamp(p.fin) === fin && salle === (it.salle || '');
           if (identique) return echec('Rien n’a changé : modifiez la date, l’horaire ou la salle.');
           D.plan = { date: date, semaine: semaine, debut: debut, fin: fin, salle: salle };
+          D.conflits = [];
           occupe(btn, 'Vérification…');
           try {
+            // Le créneau ne doit chevaucher aucune autre séance du groupe, des étudiants ou du khôlleur.
+            const donnees = await donneesPourControle();
+            D.conflits = conflitsCreneau(donnees, {
+              classe: it.classe, groupe: it.groupeIndex, eleves: null, date: date, debut: debut, fin: fin, kholleur: etat.cle,
+              ignorer: { classe: it.classe, groupeIndex: it.groupeIndex, numeroSemaine: it.numeroSemaine, brut: it.brut },
+            });
+            if (D.conflits.length) { D.erreur = null; renderDeplacer(false); return; }
             await executer('deplacer', parametresDeplacement(true));
             D.etape = 'confirm'; D.erreur = null;
           } catch (e) { D.erreur = e.message; }
